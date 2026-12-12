@@ -32,10 +32,7 @@ export async function proxy(request: NextRequest) {
   const session = await auth0.getSession(request);
   if (!session) {
     const login = new URL("/auth/login", request.url);
-    login.searchParams.set(
-      "returnTo",
-      `${pathname}${request.nextUrl.search}`,
-    );
+    login.searchParams.set("returnTo", `${pathname}${request.nextUrl.search}`);
     return NextResponse.redirect(login);
   }
 
@@ -44,6 +41,7 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt).*)",
+    // Static metadata files stay public so crawlers and link previews can load them.
+    "/((?!_next/static|_next/image|favicon.ico|icon.svg|opengraph-image|twitter-image|sitemap.xml|robots.txt).*)",
   ],
 };

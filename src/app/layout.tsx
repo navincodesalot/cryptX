@@ -6,13 +6,34 @@ import { AppProviders } from "@/components/providers/app-providers";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
 
+const SITE_URL =
+  process.env.APP_BASE_URL ??
+  (process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+    : "http://localhost:3000");
+
+const DESCRIPTION =
+  "A hardware wallet built on an Arduino Uno. Every Solana testnet transfer waits for a button press on the device.";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
   title: {
     default: "cryptX · Arduino hardware wallet",
     template: "%s · cryptX",
   },
-  description:
-    "A hardware wallet built on an Arduino Uno. Every Solana testnet transfer waits for a button press on the device.",
+  description: DESCRIPTION,
+  openGraph: {
+    type: "website",
+    siteName: "cryptX",
+    title: "cryptX · Arduino hardware wallet",
+    description: DESCRIPTION,
+    url: "/",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "cryptX · Arduino hardware wallet",
+    description: DESCRIPTION,
+  },
 };
 
 export default function RootLayout({
