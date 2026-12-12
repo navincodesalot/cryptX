@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { usePathname } from "next/navigation";
 
 import { cn } from "@/lib/utils";
 
@@ -17,6 +18,7 @@ function starHash01(index: number, salt: number): number {
  * Pointer-events none; content should sit in a higher z-index wrapper.
  */
 export function CosmicAmbient({ className }: { className?: string }) {
+  const pathname = usePathname();
   const stars = useMemo(
     () =>
       Array.from({ length: 140 }, (_, i) => ({
@@ -29,6 +31,9 @@ export function CosmicAmbient({ className }: { className?: string }) {
       })),
     [],
   );
+
+  // The landing page has its own plain background.
+  if (pathname === "/") return null;
 
   return (
     <div

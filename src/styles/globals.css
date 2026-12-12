@@ -309,3 +309,8 @@
 .cosmic-glass-header {
   @apply border-b border-primary/12 bg-background/40 backdrop-blur-md;
 }
+
+/* Landing page uses a plain near-black background, including behind the shared footer */
+body:has(main[data-landing]) {
+  background: #0d0d0f;
+}
