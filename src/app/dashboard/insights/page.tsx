@@ -185,7 +185,7 @@ function InsightsPage() {
           setLogCount(data.logCount);
         }
       })
-      .catch(() => setError("Failed to fetch analysis"))
+      .catch(() => setError("Couldn't load the analysis. Reload to try again."))
       .finally(() => setLoadingAnalysis(false));
 
     fetch(`/api/logs?deviceId=${encodeURIComponent(deviceId)}&limit=200`)
@@ -216,10 +216,11 @@ function InsightsPage() {
         <Card className="max-w-md">
           <CardContent className="space-y-4 py-10 text-center">
             <p className="text-muted-foreground text-sm leading-relaxed">
-              Open <span className="text-foreground font-medium">Wallet</span>,
-              connect a ledger, then use{" "}
-              <span className="text-foreground font-medium">Insights</span> from
-              that card — or add{" "}
+              Insights are per ledger. Open{" "}
+              <span className="text-foreground font-medium">Wallet</span>,
+              connect a ledger, and press{" "}
+              <span className="text-foreground font-medium">Insights</span> on
+              its card. You can also add{" "}
               <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">
                 ?deviceId=ledger-A-…
               </code>{" "}
@@ -270,7 +271,7 @@ function InsightsPage() {
             <CardContent className="flex items-center justify-center gap-3 py-12">
               <OrbitLoader className="text-muted-foreground size-5" />
               <p className="text-muted-foreground text-sm">
-                Analyzing device logs with Gemini...
+                Reading this device&rsquo;s event log…
               </p>
             </CardContent>
           </Card>
@@ -291,9 +292,9 @@ function InsightsPage() {
           <>
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">AI Summary</CardTitle>
+                <CardTitle className="text-base">Summary</CardTitle>
                 <CardDescription>
-                  Based on {logCount} recent log entries
+                  From the last {logCount} events · written by Gemini
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -306,7 +307,7 @@ function InsightsPage() {
               <section className="space-y-3">
                 <h2 className="flex items-center gap-2 text-lg font-semibold">
                   <ShieldAlert className="text-destructive size-5" />
-                  Risky Behaviors
+                  Flagged
                 </h2>
                 <div className="grid gap-3">
                   {analysis.riskyBehaviors.map((b, i) => (
@@ -317,7 +318,7 @@ function InsightsPage() {
                           <div className="flex items-center gap-2">
                             <p className="text-sm font-medium">{b.label}</p>
                             <span className="text-muted-foreground text-xs tabular-nums">
-                              ({b.count} occurrence{b.count !== 1 ? "s" : ""})
+                              {b.count} {b.count === 1 ? "time" : "times"}
                             </span>
                           </div>
                           <p className="text-muted-foreground text-xs leading-relaxed">
@@ -336,7 +337,7 @@ function InsightsPage() {
               <section className="space-y-3">
                 <h2 className="flex items-center gap-2 text-lg font-semibold">
                   <ShieldCheck className="size-5 text-emerald-400" />
-                  Normal Behaviors
+                  Looks normal
                 </h2>
                 <Card>
                   <CardContent className="space-y-3 py-4">
@@ -361,7 +362,7 @@ function InsightsPage() {
         {/* Raw Log Table */}
         <section className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold">Raw Logs</h2>
+            <h2 className="text-lg font-semibold">Event log</h2>
             {loadingLogs && (
               <OrbitLoader className="text-muted-foreground size-4" />
             )}
@@ -370,7 +371,8 @@ function InsightsPage() {
           {logs.length === 0 && !loadingLogs ? (
             <Card>
               <CardContent className="text-muted-foreground py-10 text-center text-sm">
-                No logs recorded for this device.
+                No events yet. They show up here once this ledger connects or
+                signs something.
               </CardContent>
             </Card>
           ) : (

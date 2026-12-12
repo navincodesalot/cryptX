@@ -1,8 +1,14 @@
+import { type Metadata } from "next";
+
 import { auth0 } from "@/lib/auth0";
 import { getIpFromIncomingHeaders } from "@/lib/http/serverIp";
 import { safeIngestLedgerEvent } from "@/lib/logging/ingest";
 
 import { DashboardChrome } from "./dashboard-chrome";
+
+export const metadata: Metadata = {
+  title: { default: "Wallet", template: "%s · cryptX" },
+};
 
 export default async function DashboardLayout({
   children,

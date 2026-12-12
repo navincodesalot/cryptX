@@ -105,6 +105,33 @@ function LcdRow({ text }: { text: string }) {
   );
 }
 
+/** The black bezel and backlit 16x2 panel on its own, for static screens. */
+export function LcdPanel({
+  line1,
+  line2,
+  monoClassName,
+}: {
+  line1: string;
+  line2: string;
+  monoClassName?: string;
+}) {
+  return (
+    <div className="rounded-md bg-black p-2.5">
+      <div
+        className={cn(
+          "space-y-[3px] rounded-[3px] bg-[#cfdde6] p-2 shadow-[inset_0_0_18px_rgba(40,70,100,0.35)]",
+          monoClassName,
+        )}
+        role="img"
+        aria-label={`LCD reads: ${line1} ${line2}`}
+      >
+        <LcdRow text={line1} />
+        <LcdRow text={line2} />
+      </div>
+    </div>
+  );
+}
+
 function HwButton({ n, down }: { n: 1 | 2; down: boolean }) {
   return (
     <div className="flex flex-col items-center gap-1.5">
@@ -156,20 +183,11 @@ export function LcdDemo({ monoClassName }: { monoClassName?: string }) {
           </span>
         </div>
 
-        {/* LCD bezel + white-backlit panel */}
-        <div className="rounded-md bg-black p-2.5">
-          <div
-            className={cn(
-              "space-y-[3px] rounded-[3px] bg-[#cfdde6] p-2 shadow-[inset_0_0_18px_rgba(40,70,100,0.35)]",
-              monoClassName,
-            )}
-            role="img"
-            aria-label={`LCD reads: ${frame.line1} ${frame.line2}`}
-          >
-            <LcdRow text={frame.line1} />
-            <LcdRow text={frame.line2} />
-          </div>
-        </div>
+        <LcdPanel
+          line1={frame.line1}
+          line2={frame.line2}
+          monoClassName={monoClassName}
+        />
 
         <div className="mt-4 flex items-end justify-center gap-10">
           <HwButton n={1} down={frame.press === 1} />

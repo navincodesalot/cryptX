@@ -7,9 +7,12 @@ import { Toaster } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
-  title: "cryptX — Ledger Network",
-  description: "Hardware wallet operations on Solana testnet",
-  icons: [{ rel: "icon", url: "/favicon.ico" }],
+  title: {
+    default: "cryptX · Arduino hardware wallet",
+    template: "%s · cryptX",
+  },
+  description:
+    "A hardware wallet built on an Arduino Uno. Every Solana testnet transfer waits for a button press on the device.",
 };
 
 export default function RootLayout({
