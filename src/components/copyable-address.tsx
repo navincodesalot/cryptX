@@ -52,14 +52,14 @@ export function CopyableAddress({
         type="button"
         closeOnClick={false}
         className={cn(
-          "hover:bg-muted/45 border-border/0 w-full rounded-md border px-1.5 py-1 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          "hover:bg-muted/45 border-border/0 focus-visible:ring-ring w-full rounded-md border px-1.5 py-1 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none",
           className,
         )}
         onClick={() => void handleCopy()}
       >
         <span
           className={cn(
-            "text-foreground block break-all font-mono leading-snug",
+            "text-foreground block font-mono leading-snug break-all",
             textClassName,
           )}
         >
@@ -100,9 +100,9 @@ export function TxAddressCell({
 
   const display =
     addr === addrA ? (
-      <span className="text-primary font-semibold">Ledger A</span>
+      <span className="font-semibold text-sky-300">Ledger A</span>
     ) : addr === addrB ? (
-      <span className="font-semibold text-violet-400">Ledger B</span>
+      <span className="font-semibold text-amber-200">Ledger B</span>
     ) : (
       <span>{shortAddr(addr)}</span>
     );
@@ -112,13 +112,17 @@ export function TxAddressCell({
       <TooltipTrigger
         type="button"
         closeOnClick={false}
-        className="hover:bg-muted/35 text-foreground max-w-[200px] truncate rounded px-1 py-0.5 text-left text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:max-w-[220px]"
+        className="hover:bg-muted/35 text-foreground focus-visible:ring-ring max-w-[200px] truncate rounded px-1 py-0.5 text-left text-xs focus-visible:ring-2 focus-visible:outline-none md:max-w-[220px]"
         onClick={() => void handleCopy()}
       >
         {display}
       </TooltipTrigger>
-      <TooltipContent side="top" align="start" className="max-w-[min(90vw,28rem)]">
-        <p className="text-background break-all font-mono text-[11px] leading-relaxed">
+      <TooltipContent
+        side="top"
+        align="start"
+        className="max-w-[min(90vw,28rem)]"
+      >
+        <p className="text-background font-mono text-[11px] leading-relaxed break-all">
           {addr}
         </p>
         <p className="text-background/75 mt-1.5 text-[10px]">

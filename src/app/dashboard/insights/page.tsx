@@ -83,7 +83,11 @@ const RISK_COLORS = {
 const RECOMMENDATION_LABELS = {
   CLEAR: { label: "Clear", icon: ShieldCheck, color: "text-emerald-400" },
   MONITOR: { label: "Monitor", icon: AlertTriangle, color: "text-amber-400" },
-  BLACKLIST: { label: "Blacklist", icon: ShieldAlert, color: "text-destructive" },
+  BLACKLIST: {
+    label: "Blacklist",
+    icon: ShieldAlert,
+    color: "text-destructive",
+  },
 } as const;
 
 function SeverityBadge({ severity }: { severity: "LOW" | "MEDIUM" | "HIGH" }) {
@@ -104,9 +108,13 @@ function MetadataPreview({ metadata }: { metadata: Record<string, unknown> }) {
   const keys = Object.keys(metadata).filter(
     (k) => k !== "ingestion" && metadata[k] !== undefined,
   );
-  if (keys.length === 0) return <span className="text-muted-foreground">—</span>;
+  if (keys.length === 0)
+    return <span className="text-muted-foreground">—</span>;
 
-  const preview = keys.slice(0, 2).map((k) => `${k}: ${JSON.stringify(metadata[k])}`).join(", ");
+  const preview = keys
+    .slice(0, 2)
+    .map((k) => `${k}: ${JSON.stringify(metadata[k])}`)
+    .join(", ");
 
   return (
     <div className="max-w-[260px]">
@@ -115,8 +123,15 @@ function MetadataPreview({ metadata }: { metadata: Record<string, unknown> }) {
         onClick={() => setOpen(!open)}
         className="text-muted-foreground hover:text-foreground flex items-center gap-1 text-left text-[11px]"
       >
-        {open ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
-        <span className="truncate">{preview}{keys.length > 2 ? ` +${keys.length - 2}` : ""}</span>
+        {open ? (
+          <ChevronDown className="size-3 shrink-0" />
+        ) : (
+          <ChevronRight className="size-3 shrink-0" />
+        )}
+        <span className="truncate">
+          {preview}
+          {keys.length > 2 ? ` +${keys.length - 2}` : ""}
+        </span>
       </button>
       {open && (
         <pre className="bg-muted mt-1 max-h-40 overflow-auto rounded p-2 text-[10px]">
@@ -131,7 +146,7 @@ export default function InsightsPageWrapper() {
   return (
     <Suspense
       fallback={
-        <main className="flex min-h-0 flex-1 items-center justify-center bg-transparent text-foreground">
+        <main className="text-foreground flex min-h-0 flex-1 items-center justify-center bg-transparent">
           <OrbitLoader className="text-muted-foreground size-8" />
         </main>
       }
@@ -198,13 +213,13 @@ function InsightsPage() {
   if (!deviceId.startsWith("ledger-")) {
     return (
       <main className="bg-background text-foreground flex min-h-[60vh] items-center justify-center p-6">
-        <Card className="max-w-md border-primary/20">
+        <Card className="max-w-md">
           <CardContent className="space-y-4 py-10 text-center">
             <p className="text-muted-foreground text-sm leading-relaxed">
-              Open <span className="text-primary font-medium">Wallet</span>, connect
-              a ledger, then use{" "}
-              <span className="text-primary font-medium">Insights</span> from that
-              card — or add{" "}
+              Open <span className="text-foreground font-medium">Wallet</span>,
+              connect a ledger, then use{" "}
+              <span className="text-foreground font-medium">Insights</span> from
+              that card — or add{" "}
               <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">
                 ?deviceId=ledger-A-…
               </code>{" "}
@@ -222,12 +237,10 @@ function InsightsPage() {
     );
   }
 
-  const Rec = analysis
-    ? RECOMMENDATION_LABELS[analysis.recommendation]
-    : null;
+  const Rec = analysis ? RECOMMENDATION_LABELS[analysis.recommendation] : null;
 
   return (
-    <main className="bg-transparent p-6 pb-12 text-foreground md:p-10">
+    <main className="text-foreground bg-transparent p-6 pb-12 md:p-10">
       <div className="mx-auto max-w-4xl space-y-8">
         <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-2">
@@ -416,8 +429,7 @@ function InsightsPage() {
                   <p className="text-muted-foreground text-xs tabular-nums">
                     Showing{" "}
                     <span className="text-foreground font-medium">
-                      {logPageSafe * LOGS_PAGE_SIZE + 1}
-                      –
+                      {logPageSafe * LOGS_PAGE_SIZE + 1}–
                       {Math.min(
                         (logPageSafe + 1) * LOGS_PAGE_SIZE,
                         logs.length,
@@ -432,9 +444,7 @@ function InsightsPage() {
                       variant="outline"
                       size="sm"
                       disabled={logPageSafe <= 0}
-                      onClick={() =>
-                        setLogPage((p) => Math.max(0, p - 1))
-                      }
+                      onClick={() => setLogPage((p) => Math.max(0, p - 1))}
                     >
                       Previous
                     </Button>
@@ -447,9 +457,7 @@ function InsightsPage() {
                       size="sm"
                       disabled={logPageSafe >= logPageCount - 1}
                       onClick={() =>
-                        setLogPage((p) =>
-                          Math.min(logPageCount - 1, p + 1),
-                        )
+                        setLogPage((p) => Math.min(logPageCount - 1, p + 1))
                       }
                     >
                       Next

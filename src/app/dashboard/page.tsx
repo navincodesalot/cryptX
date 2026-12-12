@@ -48,7 +48,6 @@ import {
 } from "@/lib/ledgerDeviceId";
 import { CopyableAddress, TxAddressCell } from "@/components/copyable-address";
 import { OrbitLoader } from "@/components/cosmic/orbit-loader";
-import { TxShootingStar } from "@/components/cosmic/tx-shooting-star";
 import {
   Tooltip,
   TooltipContent,
@@ -407,7 +406,7 @@ function PinDots({ filled }: { filled: number }) {
           className={cn(
             "size-3 rounded-full border transition-all",
             i < filled
-              ? "border-primary bg-primary/90 scale-110 shadow-[0_0_12px_oklch(0.62_0.14_300/55%)]"
+              ? "border-foreground bg-foreground"
               : "border-muted-foreground/40 bg-transparent",
           )}
         />
@@ -428,7 +427,7 @@ function SigningDeadline({ endsAt }: { endsAt: number | null }) {
   const sec = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
   if (sec <= 0) return null;
   return (
-    <p className="text-primary/95 text-xs tabular-nums">
+    <p className="text-muted-foreground text-xs tabular-nums">
       Signing window ~{sec}s left
     </p>
   );
@@ -448,8 +447,6 @@ export default function HomePage() {
   const [sendingFrom, setSendingFrom] = useState<"A" | "B" | null>(null);
   const [awaitingHw, setAwaitingHw] = useState<"A" | "B" | null>(null);
   const [connectingHw, setConnectingHw] = useState<"A" | "B" | null>(null);
-  /** Visual-only: increments after a confirmed on-chain transfer (shooting star). */
-  const [txLaunchSeq, setTxLaunchSeq] = useState(0);
 
   const [hwStateA, setHwStateA] = useState<HwState>(INITIAL_HW);
   const [hwStateB, setHwStateB] = useState<HwState>(INITIAL_HW);
@@ -1080,7 +1077,6 @@ export default function HomePage() {
           </a>
         ),
       });
-      setTxLaunchSeq((n) => n + 1);
 
       await fetchBalances();
       await fetchHistory();
@@ -1096,7 +1092,6 @@ export default function HomePage() {
   /* ── Render ────────────────────────────────────────────────────────────── */
   return (
     <>
-      <TxShootingStar launchKey={txLaunchSeq} />
       <main className="text-foreground relative bg-transparent px-4 py-4 md:px-8 md:py-5">
         <div className="mx-auto max-w-4xl space-y-4 md:space-y-5">
           <header className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -1411,7 +1406,7 @@ export default function HomePage() {
                     onChange={(e) => setAddLedgerSlot(e.target.value)}
                     className={cn(
                       "border-input bg-background/80 dark:bg-input/30 h-8 w-full rounded-lg border px-2.5 text-sm outline-none",
-                      "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
+                      "focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-3",
                     )}
                   >
                     <option value="C">Ledger C</option>
@@ -1710,7 +1705,7 @@ function LedgerCard({
       <CardHeader className="gap-0.5 px-3 pt-0 pb-2 [.border-b]:pb-2">
         <div className="flex items-center justify-between">
           <CardTitle className="flex items-center gap-1.5 text-sm">
-            <Cpu className="text-primary size-3.5" />
+            <Cpu className="text-muted-foreground size-3.5" />
             {label}
           </CardTitle>
           <div className="flex items-center gap-2">
@@ -1721,7 +1716,7 @@ function LedgerCard({
                   hwState.connected
                     ? isReady
                       ? "bg-emerald-400"
-                      : "bg-primary shadow-[0_0_10px_oklch(0.62_0.12_300/45%)]"
+                      : "bg-amber-300"
                     : "bg-muted-foreground/30",
                 )}
                 title={
@@ -1731,9 +1726,9 @@ function LedgerCard({
             )}
             <Badge
               variant="outline"
-              className="border-primary/35 bg-primary/10 text-primary font-medium"
+              className="text-muted-foreground font-mono font-normal"
             >
-              Ledger {index}
+              {index}
             </Badge>
           </div>
         </div>
@@ -1777,18 +1772,18 @@ function LedgerCard({
             <button
               type="button"
               className={cn(
-                "border-primary/25 bg-primary/5 flex w-full flex-col items-center gap-2 rounded-lg border py-4 transition-colors",
-                "hover:bg-primary/10 hover:border-primary/35 focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+                "border-border flex w-full flex-col items-center gap-2 rounded-lg border border-dashed py-4 transition-colors",
+                "hover:bg-muted/50 hover:border-ring focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
                 (busy || connectingHardware || isBlacklisted) &&
                   "pointer-events-none opacity-50",
-                connectingHardware && "border-primary/40 bg-primary/10",
+                connectingHardware && "bg-muted/50",
               )}
               onClick={onConnect}
               disabled={busy || connectingHardware || isBlacklisted}
             >
-              <Usb className="text-primary size-7 shrink-0" />
+              <Usb className="text-muted-foreground size-6 shrink-0" />
               <p className="text-center text-sm leading-snug">
-                <span className="text-primary block font-medium">
+                <span className="block font-medium">
                   {connectingHardware ? "Connecting…" : "Connect a ledger"}
                 </span>
                 {!connectingHardware && (
@@ -1891,10 +1886,8 @@ function LedgerCard({
         )}
 
         {hardwareMode && hwState.connected && isSigning && (
-          <div className="border-primary/35 bg-primary/10 space-y-2 rounded-lg border p-3 shadow-[0_0_24px_-12px_oklch(0.55_0.1_300/28%)]">
-            <p className="text-primary text-xs font-medium">
-              Signing transaction
-            </p>
+          <div className="bg-muted/50 space-y-2 rounded-lg border p-3">
+            <p className="text-xs font-medium">Signing transaction</p>
             <p className="text-muted-foreground text-[11px]">
               Enter your PIN on the device using the two buttons.
             </p>
