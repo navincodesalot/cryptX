@@ -1,22 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   AlertTriangle,
   ArrowRightLeft,
   BarChart2,
-  CheckCircle2,
   Cpu,
   Download,
-  ExternalLink,
   LogOut,
   Plus,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   Usb,
-  XCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -47,6 +44,11 @@ import {
   parseMetaSaltHex,
 } from "@/lib/ledgerDeviceId";
 import { CopyableAddress, TxAddressCell } from "@/components/copyable-address";
+import {
+  TxRelativeTime,
+  TxSignatureCell,
+  TxStatusBadge,
+} from "@/components/tx-history-cells";
 import { OrbitLoader } from "@/components/cosmic/orbit-loader";
 import {
   Tooltip,
@@ -123,20 +125,6 @@ const INITIAL_HW: HwState = {
 };
 
 /* ─── Helpers ────────────────────────────────────────────────────────────── */
-/** Renders chain time in the viewer's local timezone (avoids UTC from SSR). */
-function LocalTxTime({ blockTime }: { blockTime: number | null }) {
-  const label = useMemo(() => {
-    if (blockTime == null) return "—";
-    const d = new Date(blockTime * 1000);
-    return d.toLocaleString(undefined, {
-      dateStyle: "medium",
-      timeStyle: "medium",
-    });
-  }, [blockTime]);
-
-  return <span suppressHydrationWarning>{label}</span>;
-}
-
 /* ─── Managed serial connection ──────────────────────────────────────────── */
 
 type LineWaiter = {
@@ -1227,7 +1215,7 @@ export default function HomePage() {
           <section className="space-y-2">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold md:text-lg">
-                Transaction History
+                Transaction history
               </h2>
               {loadingHistory && (
                 <OrbitLoader className="text-muted-foreground size-4" />
@@ -1245,27 +1233,23 @@ export default function HomePage() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="w-8" />
+                      <TableHead>Status</TableHead>
                       <TableHead>Time</TableHead>
                       <TableHead>From</TableHead>
                       <TableHead>To</TableHead>
                       <TableHead className="text-right">Amount</TableHead>
                       <TableHead className="text-right">Fee</TableHead>
-                      <TableHead className="w-8" />
+                      <TableHead>Signature</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {txHistory.map((tx) => (
                       <TableRow key={tx.signature}>
                         <TableCell>
-                          {tx.status === "success" ? (
-                            <CheckCircle2 className="size-4 text-emerald-400" />
-                          ) : (
-                            <XCircle className="text-destructive size-4" />
-                          )}
+                          <TxStatusBadge status={tx.status} />
                         </TableCell>
                         <TableCell className="text-muted-foreground text-xs tabular-nums">
-                          <LocalTxTime blockTime={tx.blockTime} />
+                          <TxRelativeTime blockTime={tx.blockTime} />
                         </TableCell>
                         <TableCell className="font-mono text-xs">
                           <TxAddressCell
@@ -1283,7 +1267,13 @@ export default function HomePage() {
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
                           {tx.amount > 0 ? (
-                            <span className="text-sm font-medium">
+                            <span
+                              className={cn(
+                                "text-sm font-medium",
+                                tx.status === "failed" &&
+                                  "text-muted-foreground line-through",
+                              )}
+                            >
                               {tx.amount.toFixed(4)}
                               <span className="text-muted-foreground ml-1 text-xs">
                                 SOL
@@ -1299,24 +1289,7 @@ export default function HomePage() {
                           {tx.fee.toFixed(6)}
                         </TableCell>
                         <TableCell>
-                          <Tooltip>
-                            <TooltipTrigger
-                              render={
-                                <a
-                                  href={`https://explorer.solana.com/tx/${tx.signature}?cluster=testnet`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex rounded p-1 focus-visible:ring-2 focus-visible:outline-none"
-                                  aria-label="View transaction on Solana Explorer"
-                                />
-                              }
-                            >
-                              <ExternalLink className="size-3" />
-                            </TooltipTrigger>
-                            <TooltipContent side="left">
-                              View on Solana Explorer
-                            </TooltipContent>
-                          </Tooltip>
+                          <TxSignatureCell signature={tx.signature} />
                         </TableCell>
                       </TableRow>
                     ))}
