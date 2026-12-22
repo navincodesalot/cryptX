@@ -4,7 +4,11 @@ import { ObjectId } from "mongodb";
 import { enrichMetadataWithImf } from "@/lib/imf/parseImf";
 import { ensureIndexes } from "@/lib/mongo/indexes";
 
-import { computeLogHash, hashRawSignature, toLogDocumentWithHash } from "./hashChain";
+import {
+  computeLogHash,
+  hashRawSignature,
+  toLogDocumentWithHash,
+} from "./hashChain";
 import {
   LEDGER_DEVICES_COLLECTION,
   SESSION_AUDIT_DEVICES_COLLECTION,
@@ -174,7 +178,10 @@ export async function queryLogs(db: Db, q: LogQuery): Promise<LogDocument[]> {
   }
 
   const ledgerStages = unwindPipelineStages(LEDGER_DEVICES_COLLECTION, q);
-  const sessionStages = unwindPipelineStages(SESSION_AUDIT_DEVICES_COLLECTION, q);
+  const sessionStages = unwindPipelineStages(
+    SESSION_AUDIT_DEVICES_COLLECTION,
+    q,
+  );
   const pipeline: Document[] = [
     ...ledgerStages,
     {
@@ -251,10 +258,9 @@ export async function hasNonceForDevice(
 ): Promise<boolean> {
   await ensureIndexes(db);
   const coll = storageCollectionForDeviceId(deviceId);
-  const found = await db.collection(coll).findOne(
-    { deviceId, "logs.nonce": nonce },
-    { projection: { _id: 1 } },
-  );
+  const found = await db
+    .collection(coll)
+    .findOne({ deviceId, "logs.nonce": nonce }, { projection: { _id: 1 } });
   return found !== null;
 }
 

@@ -35,8 +35,7 @@ async function getHistory(pubkey: PublicKey, limit = 10): Promise<TxRecord[]> {
     if (!tx || !sig) continue;
 
     const fee = (tx.meta?.fee ?? 0) / LAMPORTS_PER_SOL;
-    const status: "success" | "failed" =
-      tx.meta?.err ? "failed" : "success";
+    const status: "success" | "failed" = tx.meta?.err ? "failed" : "success";
 
     let from = "";
     let to = "";
@@ -112,9 +111,7 @@ export async function GET(req: Request) {
     const sliced = merged.slice(0, displayLimit);
     /** Oldest shown is not necessarily the first on-chain: per-wallet fetch is capped. */
     const hasMore =
-      merged.length > displayLimit ||
-      histA.length >= 8 ||
-      histB.length >= 8;
+      merged.length > displayLimit || histA.length >= 8 || histB.length >= 8;
 
     await safeIngestLedgerEvent(
       {

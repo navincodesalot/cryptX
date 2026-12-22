@@ -18,7 +18,9 @@ export async function GET() {
       await Promise.all([
         db.command({ ping: 1 }),
         db.collection(LEDGER_DEVICES_COLLECTION).estimatedDocumentCount(),
-        db.collection(SESSION_AUDIT_DEVICES_COLLECTION).estimatedDocumentCount(),
+        db
+          .collection(SESSION_AUDIT_DEVICES_COLLECTION)
+          .estimatedDocumentCount(),
         db.collection("blacklist").estimatedDocumentCount(),
       ]);
 
@@ -38,8 +40,7 @@ export async function GET() {
       {
         ok: false,
         error: message,
-        hint:
-          "Check MONGO_URI / MONGODB_URI, Atlas Network Access (your IP or 0.0.0.0/0), and restart `pnpm dev` after editing .env.",
+        hint: "Check MONGO_URI / MONGODB_URI, Atlas Network Access (your IP or 0.0.0.0/0), and restart `pnpm dev` after editing .env.",
       },
       { status: 503 },
     );

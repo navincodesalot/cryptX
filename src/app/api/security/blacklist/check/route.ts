@@ -41,10 +41,7 @@ export async function GET(req: Request) {
           ],
         },
         {
-          $or: [
-            { expiresAt: { $exists: false } },
-            { expiresAt: { $gt: now } },
-          ],
+          $or: [{ expiresAt: { $exists: false } }, { expiresAt: { $gt: now } }],
         },
       ],
     });
