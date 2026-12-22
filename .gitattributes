@@ -1,0 +1,38 @@
+# Text files: store and check out with LF on every OS (matches Prettier).
+* text=auto eol=lf
+
+# Windows scripts need CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary files: never convert line endings or diff as text.
+# (The old public/favicon.ico was corrupted by exactly that conversion.)
+*.ico   binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.webp  binary
+*.avif  binary
+*.bmp   binary
+*.pdf   binary
+*.woff  binary
+*.woff2 binary
+*.ttf   binary
+*.otf   binary
+*.eot   binary
+*.mp3   binary
+*.mp4   binary
+*.webm  binary
+*.wav   binary
+*.zip   binary
+*.gz    binary
+*.hex   binary
+*.bin   binary
+
+# SVG is text, but keep it LF and readable in diffs.
+*.svg text eol=lf
+
+# Lockfile: collapse its diff on GitHub and in git diff.
+pnpm-lock.yaml -diff linguist-generated
