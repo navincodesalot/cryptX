@@ -7,10 +7,7 @@ import {
 
 let ensured = false;
 
-async function ensureAuditDeviceIndexes(
-  db: Db,
-  name: string,
-): Promise<void> {
+async function ensureAuditDeviceIndexes(db: Db, name: string): Promise<void> {
   const c = db.collection(name);
   await c.createIndex({ deviceId: 1 }, { unique: true });
   await c.createIndex({ updatedAt: -1 });

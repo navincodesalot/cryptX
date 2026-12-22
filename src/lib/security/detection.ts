@@ -41,27 +41,23 @@ export async function assessThreats(
 ): Promise<ThreatSignals> {
   const now = Date.now();
 
-  const [rateCount, authFailCount, txCount, dupNonceDb, buf] = await Promise.all([
-    countNonServerLogsByIpSince(db, ip, new Date(now - RATE_WINDOW_MS)),
-    countAuthFailsForDeviceSince(
-      db,
-      deviceId,
-      new Date(now - AUTH_FAIL_WINDOW_MS),
-    ),
-    countTxActionsForDeviceSince(
-      db,
-      deviceId,
-      new Date(now - TX_WINDOW_MS),
-    ),
-    checkDuplicateNonce(db, deviceId, nonce),
-    getBufferThreatDeltas(ip, deviceId, nonce, now),
-  ]);
+  const [rateCount, authFailCount, txCount, dupNonceDb, buf] =
+    await Promise.all([
+      countNonServerLogsByIpSince(db, ip, new Date(now - RATE_WINDOW_MS)),
+      countAuthFailsForDeviceSince(
+        db,
+        deviceId,
+        new Date(now - AUTH_FAIL_WINDOW_MS),
+      ),
+      countTxActionsForDeviceSince(db, deviceId, new Date(now - TX_WINDOW_MS)),
+      checkDuplicateNonce(db, deviceId, nonce),
+      getBufferThreatDeltas(ip, deviceId, nonce, now),
+    ]);
 
   const incomingAuthFail = action === "AUTH_FAIL" ? 1 : 0;
   const incomingTx = action === "SIGN_TX" || action === "SEND_TX" ? 1 : 0;
 
-  const rateLimited =
-    rateCount + buf.rate >= MAX_LOGS_PER_IP_PER_WINDOW;
+  const rateLimited = rateCount + buf.rate >= MAX_LOGS_PER_IP_PER_WINDOW;
   const authStorm =
     authFailCount + buf.authFail + incomingAuthFail > MAX_AUTH_FAILS;
   const txSpam = txCount + buf.tx + incomingTx > MAX_TX_PER_WINDOW;

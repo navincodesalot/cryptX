@@ -51,7 +51,9 @@ function withIngestionMeta(
 export async function ingestLedgerEvent(
   params: IngestLedgerParams,
   options: IngestOptions = {},
-): Promise<{ ok: true; id: string; hash: string } | { ok: false; error: string }> {
+): Promise<
+  { ok: true; id: string; hash: string } | { ok: false; error: string }
+> {
   const ingestion = options.ingestion ?? "client";
   const metadata = withIngestionMeta(params.metadata, ingestion);
   const nonce =
@@ -108,9 +110,7 @@ export async function ingestLedgerEvent(
         originalAction: params.action,
       },
       nonce: `sys:${Date.now()}:${randomBytes(12).toString("hex")}`,
-      signatureHash: hashRawSignature(
-        `malicious:${params.deviceId}:${nonce}`,
-      ),
+      signatureHash: hashRawSignature(`malicious:${params.deviceId}:${nonce}`),
     });
 
     return { ok: false, error: describeThreat(threats) };
@@ -128,7 +128,10 @@ export async function ingestLedgerEvent(
     });
     return { ok: true, id, hash };
   } catch (e) {
-    const code = typeof e === "object" && e && "code" in e ? (e as { code?: number }).code : 0;
+    const code =
+      typeof e === "object" && e && "code" in e
+        ? (e as { code?: number }).code
+        : 0;
     if (code === 11000) {
       return { ok: false, error: "Duplicate nonce (replay)." };
     }
@@ -166,7 +169,11 @@ export async function ingestFromHttpPost(
   await ensureIndexes(db);
 
   if (await isBlacklisted(db, ip, body.deviceId)) {
-    return { ok: false, error: "Blocked: IP or device is blacklisted.", status: 403 };
+    return {
+      ok: false,
+      error: "Blocked: IP or device is blacklisted.",
+      status: 403,
+    };
   }
 
   if (
@@ -241,7 +248,11 @@ export async function ingestFromHttpPost(
         ? (e as { code?: number }).code
         : 0;
     if (code === 11000) {
-      return { ok: false, error: "Duplicate nonce for this device.", status: 409 };
+      return {
+        ok: false,
+        error: "Duplicate nonce for this device.",
+        status: 409,
+      };
     }
     throw e;
   }

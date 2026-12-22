@@ -59,7 +59,10 @@ export const postLogBodySchema = z.object({
   /** Raw signature — server stores SHA-256 only */
   signature: z.string().min(1).optional(),
   /** Pre-hashed signature (hex); use if hashing client-side */
-  signatureHash: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+  signatureHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .optional(),
   /** Optional hint; server uses request headers when possible */
   ipAddress: z.string().max(45).optional(),
 });

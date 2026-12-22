@@ -4,11 +4,7 @@ import english from "./bip39-english.json";
 export const BIP39_ENGLISH = english as readonly string[];
 
 export function phraseToIndices(phrase: string): number[] | null {
-  const parts = phrase
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
+  const parts = phrase.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (parts.length !== 12) return null;
   const out: number[] = [];
   for (const w of parts) {

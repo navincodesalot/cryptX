@@ -10,8 +10,7 @@ import type { PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 
 export function getConnection(): Connection {
-  const rpc =
-    process.env.SOLANA_RPC_URL ?? clusterApiUrl("testnet");
+  const rpc = process.env.SOLANA_RPC_URL ?? clusterApiUrl("testnet");
   return new Connection(rpc, "confirmed");
 }
 
