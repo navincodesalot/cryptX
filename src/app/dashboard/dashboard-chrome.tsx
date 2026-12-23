@@ -8,11 +8,17 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+const SECTIONS = [
+  { href: "/dashboard", label: "Wallet", icon: LayoutDashboard },
+  { href: "/dashboard/insights", label: "Insights", icon: BarChart2 },
+];
+
 export function DashboardChrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
-  const isWallet = pathname === "/dashboard" || pathname === "/dashboard/";
-  const isInsights = pathname.startsWith("/dashboard/insights");
+  const activeHref = pathname.startsWith("/dashboard/insights")
+    ? "/dashboard/insights"
+    : "/dashboard";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-transparent">
@@ -27,38 +33,30 @@ export function DashboardChrome({ children }: { children: React.ReactNode }) {
             </Link>
 
             <nav
-              className="flex items-center gap-1"
+              className="hidden items-center gap-1 sm:flex"
               aria-label="Dashboard sections"
             >
-              <Link
-                href="/dashboard"
-                className={cn(
-                  "inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-                  isWallet
-                    ? "bg-muted text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <LayoutDashboard className="size-4 shrink-0" />
-                Wallet
-              </Link>
-              <Link
-                href="/dashboard/insights"
-                className={cn(
-                  "inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-                  isInsights
-                    ? "bg-muted text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <BarChart2 className="size-4 shrink-0" />
-                Insights
-              </Link>
+              {SECTIONS.map(({ href, label, icon: Icon }) => (
+                <Link
+                  key={href}
+                  href={href}
+                  aria-current={href === activeHref ? "page" : undefined}
+                  className={cn(
+                    "inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+                    href === activeHref
+                      ? "bg-muted text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Icon className="size-4 shrink-0" />
+                  {label}
+                </Link>
+              ))}
             </nav>
           </div>
 
           <div className="flex items-center gap-2">
-            <Badge variant="outline" className="hidden gap-1.5 sm:inline-flex">
+            <Badge variant="outline" className="gap-1.5">
               <span className="size-1.5 rounded-full bg-emerald-400" />
               Testnet
             </Badge>
@@ -77,12 +75,34 @@ export function DashboardChrome({ children }: { children: React.ReactNode }) {
               }}
             >
               <LogOut className="size-3.5" />
-              <span className="hidden sm:inline">Log out</span>
+              Log out
             </a>
           </div>
         </div>
       </header>
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+
+      {/* Phones: bottom tab bar. globals.css reserves its height on <body>. */}
+      <nav
+        data-tab-bar
+        className="bg-background fixed inset-x-0 bottom-0 z-40 grid h-(--tab-bar-height) grid-cols-2 border-t sm:hidden"
+        aria-label="Dashboard sections"
+      >
+        {SECTIONS.map(({ href, label, icon: Icon }) => (
+          <Link
+            key={href}
+            href={href}
+            aria-current={href === activeHref ? "page" : undefined}
+            className={cn(
+              "focus-visible:ring-ring flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset",
+              href === activeHref ? "text-foreground" : "text-muted-foreground",
+            )}
+          >
+            <Icon className="size-5" />
+            {label}
+          </Link>
+        ))}
+      </nav>
     </div>
   );
 }

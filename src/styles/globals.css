@@ -133,3 +133,12 @@
     @apply font-sans;
   }
 }
+
+/* Dashboard tab bar on phones (below Tailwind's sm): keep the footer and
+   toasts clear of it. Sonner reads --tab-bar-height in ui/sonner.tsx. */
+@media (width < 40rem) {
+  body:has([data-tab-bar]) {
+    --tab-bar-height: 3.5rem;
+    padding-bottom: var(--tab-bar-height);
+  }
+}
