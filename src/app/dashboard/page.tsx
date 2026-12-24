@@ -50,6 +50,8 @@ import {
   TxStatusBadge,
 } from "@/components/tx-history-cells";
 import { OrbitLoader } from "@/components/cosmic/orbit-loader";
+import { EmptyState, Notice, OfflineNotice } from "@/components/status/notice";
+import { useOnline } from "@/hooks/use-online";
 import {
   Tooltip,
   TooltipContent,
@@ -430,14 +432,21 @@ export default function HomePage() {
   const [txHistory, setTxHistory] = useState<TxRecord[]>([]);
   const [historyHasMore, setHistoryHasMore] = useState(false);
 
-  const [loadingBalances, setLoadingBalances] = useState(false);
-  const [loadingHistory, setLoadingHistory] = useState(false);
+  // Start as loading so the empty states don't flash before the first fetch.
+  const [loadingBalances, setLoadingBalances] = useState(true);
+  const [loadingHistory, setLoadingHistory] = useState(true);
+  const [balancesFailed, setBalancesFailed] = useState(false);
+  const [historyFailed, setHistoryFailed] = useState(false);
+  const online = useOnline();
   const [sendingFrom, setSendingFrom] = useState<"A" | "B" | null>(null);
   const [awaitingHw, setAwaitingHw] = useState<"A" | "B" | null>(null);
   const [connectingHw, setConnectingHw] = useState<"A" | "B" | null>(null);
 
   const [hwStateA, setHwStateA] = useState<HwState>(INITIAL_HW);
   const [hwStateB, setHwStateB] = useState<HwState>(INITIAL_HW);
+
+  /** Set when a ledger's USB connection drops on its own; cleared on reconnect or dismiss. */
+  const [unplugged, setUnplugged] = useState({ A: false, B: false });
 
   const [seedBackupModal, setSeedBackupModal] = useState<{
     ledger: "A" | "B";
@@ -503,11 +512,14 @@ export default function HomePage() {
     setLoadingBalances(true);
     try {
       const res = await fetch("/api/balance");
+      if (!res.ok) throw new Error(`Balance request failed: ${res.status}`);
       const data = (await res.json()) as BalanceResponse;
       setLedgerA(data.ledgerA);
       setLedgerB(data.ledgerB);
+      setBalancesFailed(false);
     } catch {
-      toast.error("Failed to fetch balances");
+      // Keep the last known balances; the page shows a notice.
+      setBalancesFailed(true);
     } finally {
       setLoadingBalances(false);
     }
@@ -517,12 +529,13 @@ export default function HomePage() {
     setLoadingHistory(true);
     try {
       const res = await fetch("/api/history");
+      if (!res.ok) throw new Error(`History request failed: ${res.status}`);
       const data = (await res.json()) as HistoryResponse;
       setTxHistory(data.transactions ?? []);
       setHistoryHasMore(Boolean(data.hasMore));
+      setHistoryFailed(false);
     } catch {
-      toast.error("Failed to fetch history");
-      setHistoryHasMore(false);
+      setHistoryFailed(true);
     } finally {
       setLoadingHistory(false);
     }
@@ -535,6 +548,8 @@ export default function HomePage() {
 
   useEffect(() => {
     refreshAll();
+    window.addEventListener("online", refreshAll);
+    return () => window.removeEventListener("online", refreshAll);
   }, [refreshAll]);
 
   /* ── Hardware connect ──────────────────────────────────────────────────── */
@@ -680,8 +695,10 @@ export default function HomePage() {
           { usbConnected: false },
         );
         setState(INITIAL_HW);
+        setUnplugged((p) => ({ ...p, [ledger]: true }));
       };
 
+      setUnplugged((p) => ({ ...p, [ledger]: false }));
       setState({
         connected: true,
         mode,
@@ -1077,6 +1094,18 @@ export default function HomePage() {
     }
   };
 
+  const refreshing = loadingBalances || loadingHistory;
+  const walletsEmpty = ledgerA?.balance === 0 && ledgerB?.balance === 0;
+
+  let firstTransferHint = "Enter an amount on a ledger above and press Send.";
+  if (walletsEmpty) {
+    firstTransferHint =
+      "Both wallets are empty. Copy an address above and get free testnet SOL from the faucet, then send some to the other ledger.";
+  } else if (HARDWARE_MODE && !hwStateA.connected && !hwStateB.connected) {
+    firstTransferHint =
+      "Connect a ledger above, enter an amount and press Send. You approve it with your PIN on the device.";
+  }
+
   /* ── Render ────────────────────────────────────────────────────────────── */
   return (
     <>
@@ -1141,6 +1170,65 @@ export default function HomePage() {
               </CardContent>
             </Card>
           )}
+
+          {!online && <OfflineNotice />}
+
+          {online && !refreshing && (balancesFailed || historyFailed) && (
+            <Notice
+              icon={AlertTriangle}
+              tone="error"
+              title={
+                balancesFailed && historyFailed
+                  ? "Couldn't load your wallets"
+                  : balancesFailed
+                    ? "Couldn't load balances"
+                    : "Couldn't load transaction history"
+              }
+              action={
+                <Button variant="outline" size="sm" onClick={refreshAll}>
+                  Try again
+                </Button>
+              }
+            >
+              {ledgerA || txHistory.length > 0
+                ? "Solana testnet may be slow or down. You're seeing the last data that loaded."
+                : "Solana testnet may be slow or down. Your funds aren't affected."}
+            </Notice>
+          )}
+
+          {(["A", "B"] as const)
+            .filter((id) => unplugged[id])
+            .map((id) => (
+              <Notice
+                key={id}
+                icon={Usb}
+                title={`Ledger ${id} disconnected`}
+                action={
+                  <div className="flex gap-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setUnplugged((p) => ({ ...p, [id]: false }))
+                      }
+                    >
+                      Dismiss
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => connectHardware(id)}
+                      disabled={connectingHw !== null}
+                    >
+                      Reconnect
+                    </Button>
+                  </div>
+                }
+              >
+                Check the USB cable, then reconnect. You can&apos;t send from
+                this ledger until it&apos;s back.
+              </Notice>
+            ))}
 
           {/* Ledger Cards — items-start avoids stretching short cards when one column is taller */}
           <section className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 sm:gap-4">
@@ -1222,12 +1310,40 @@ export default function HomePage() {
               )}
             </div>
 
-            {txHistory.length === 0 && !loadingHistory ? (
-              <Card>
-                <CardContent className="text-muted-foreground py-10 text-center text-sm">
-                  No transactions yet. Send a transfer once you have SOL.
-                </CardContent>
-              </Card>
+            {txHistory.length === 0 ? (
+              loadingHistory ? (
+                <Card>
+                  <CardContent className="text-muted-foreground py-10 text-center text-sm">
+                    Loading transfers…
+                  </CardContent>
+                </Card>
+              ) : historyFailed ? (
+                <EmptyState title="History isn't available right now">
+                  Past transfers are safe on Solana. They&apos;ll show up here
+                  once it loads.
+                </EmptyState>
+              ) : (
+                <EmptyState
+                  title="No transfers yet"
+                  action={
+                    walletsEmpty && (
+                      <a
+                        href="https://faucet.solana.com"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={buttonVariants({
+                          variant: "outline",
+                          size: "sm",
+                        })}
+                      >
+                        Open the Solana faucet
+                      </a>
+                    )
+                  }
+                >
+                  {firstTransferHint}
+                </EmptyState>
+              )
             ) : (
               <Card>
                 <Table>
@@ -1656,9 +1772,10 @@ function LedgerCard({
     parsedAmount > 0 &&
     parsedAmount <= (wallet?.balance ?? 0);
   const amountOverBalance =
+    wallet !== null &&
     !Number.isNaN(parsedAmount) &&
     parsedAmount > 0 &&
-    parsedAmount > (wallet?.balance ?? 0);
+    parsedAmount > wallet.balance;
 
   let sendLabel = `Send ${amountValid ? parsedAmount : "—"} SOL`;
   if (awaitingHardware) sendLabel = "Enter PIN on device…";
@@ -1719,7 +1836,7 @@ function LedgerCard({
             />
           ) : (
             <span className="text-muted-foreground font-mono text-[11px]">
-              —
+              Address unavailable
             </span>
           )}
         </CardDescription>
@@ -1910,7 +2027,7 @@ function LedgerCard({
         </div>
         {amountOverBalance && (
           <p className="text-destructive w-full text-xs">
-            Exceeds balance ({wallet?.balance.toFixed(4)} SOL)
+            Exceeds balance ({wallet.balance.toFixed(4)} SOL)
           </p>
         )}
 

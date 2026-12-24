@@ -12,6 +12,8 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { OrbitLoader } from "@/components/cosmic/orbit-loader";
+import { EmptyState, Notice, OfflineNotice } from "@/components/status/notice";
+import { useOnline } from "@/hooks/use-online";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -51,10 +53,15 @@ interface InsightsAnalysis {
   recommendation: "CLEAR" | "MONITOR" | "BLACKLIST";
 }
 
+async function getJson<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+  return (await res.json()) as T;
+}
+
 interface InsightsResponse {
   analysis: InsightsAnalysis;
   logCount: number;
-  error?: string;
 }
 
 interface LogEntry {
@@ -165,37 +172,61 @@ function InsightsPage() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [loadingAnalysis, setLoadingAnalysis] = useState(true);
   const [loadingLogs, setLoadingLogs] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [analysisFailed, setAnalysisFailed] = useState(false);
+  const [logsFailed, setLogsFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const online = useOnline();
   const [logPage, setLogPage] = useState(0);
 
   useEffect(() => {
     if (!deviceId.startsWith("ledger-")) return;
 
+    // Ignore answers for a ledger or attempt we've since moved on from.
+    let stale = false;
+    const query = `deviceId=${encodeURIComponent(deviceId)}`;
+
     setLoadingAnalysis(true);
     setLoadingLogs(true);
+    setAnalysisFailed(false);
+    setLogsFailed(false);
+    setAnalysis(null);
+    setLogs([]);
     setLogPage(0);
 
-    fetch(`/api/insights?deviceId=${encodeURIComponent(deviceId)}`)
-      .then((r) => r.json() as Promise<InsightsResponse>)
+    getJson<InsightsResponse>(`/api/insights?${query}`)
       .then((data) => {
-        if (data.error) {
-          setError(data.error);
-        } else {
-          setAnalysis(data.analysis);
-          setLogCount(data.logCount);
-        }
+        if (stale) return;
+        setAnalysis(data.analysis);
+        setLogCount(data.logCount);
       })
-      .catch(() => setError("Couldn't load the analysis. Reload to try again."))
-      .finally(() => setLoadingAnalysis(false));
-
-    fetch(`/api/logs?deviceId=${encodeURIComponent(deviceId)}&limit=200`)
-      .then((r) => r.json() as Promise<LogsResponse>)
-      .then((data) => setLogs(data.logs ?? []))
       .catch(() => {
-        /* secondary fetch failure is non-fatal */
+        if (!stale) setAnalysisFailed(true);
       })
-      .finally(() => setLoadingLogs(false));
-  }, [deviceId]);
+      .finally(() => {
+        if (!stale) setLoadingAnalysis(false);
+      });
+
+    getJson<LogsResponse>(`/api/logs?${query}&limit=200`)
+      .then((data) => {
+        if (!stale) setLogs(data.logs ?? []);
+      })
+      .catch(() => {
+        if (!stale) setLogsFailed(true);
+      })
+      .finally(() => {
+        if (!stale) setLoadingLogs(false);
+      });
+
+    return () => {
+      stale = true;
+    };
+  }, [deviceId, attempt]);
+
+  useEffect(() => {
+    const retry = () => setAttempt((n) => n + 1);
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, []);
 
   const logPageCount = Math.max(1, Math.ceil(logs.length / LOGS_PAGE_SIZE));
 
@@ -238,7 +269,20 @@ function InsightsPage() {
     );
   }
 
-  const Rec = analysis ? RECOMMENDATION_LABELS[analysis.recommendation] : null;
+  // With no events there is nothing to analyse, so the empty event log says it all.
+  const shownAnalysis = logCount > 0 ? analysis : null;
+  const Rec = shownAnalysis
+    ? RECOMMENDATION_LABELS[shownAnalysis.recommendation]
+    : null;
+  const retryButton = (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={() => setAttempt((n) => n + 1)}
+    >
+      Try again
+    </Button>
+  );
 
   return (
     <main className="text-foreground bg-transparent p-6 pb-12 md:p-10">
@@ -252,9 +296,9 @@ function InsightsPage() {
               {deviceId}
             </p>
           </div>
-          {analysis && (
+          {shownAnalysis && (
             <div className="flex items-center gap-2">
-              <SeverityBadge severity={analysis.riskLevel} />
+              <SeverityBadge severity={shownAnalysis.riskLevel} />
               {Rec && (
                 <Badge variant="outline" className={cn("gap-1.5", Rec.color)}>
                   <Rec.icon className="size-3" />
@@ -277,18 +321,27 @@ function InsightsPage() {
           </Card>
         )}
 
-        {/* Error */}
-        {error && (
-          <Card className="border-destructive">
-            <CardContent className="flex items-center gap-3 py-4">
-              <AlertTriangle className="text-destructive size-5 shrink-0" />
-              <p className="text-sm">{error}</p>
-            </CardContent>
-          </Card>
+        {!online && <OfflineNotice />}
+
+        {online && analysisFailed && (
+          <Notice
+            icon={AlertTriangle}
+            tone={logsFailed ? "error" : "warning"}
+            title={
+              logsFailed
+                ? "Couldn't load this ledger's activity"
+                : "The analysis isn't available right now"
+            }
+            action={retryButton}
+          >
+            {logsFailed
+              ? "The activity log can't be reached. Your wallet still works without it."
+              : "The event log below is still complete."}
+          </Notice>
         )}
 
         {/* AI Summary */}
-        {analysis && !loadingAnalysis && (
+        {shownAnalysis && !loadingAnalysis && (
           <>
             <Card>
               <CardHeader>
@@ -298,19 +351,21 @@ function InsightsPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <p className="text-sm leading-relaxed">{analysis.summary}</p>
+                <p className="text-sm leading-relaxed">
+                  {shownAnalysis.summary}
+                </p>
               </CardContent>
             </Card>
 
             {/* Risky Behaviors */}
-            {analysis.riskyBehaviors.length > 0 && (
+            {shownAnalysis.riskyBehaviors.length > 0 && (
               <section className="space-y-3">
                 <h2 className="flex items-center gap-2 text-lg font-semibold">
                   <ShieldAlert className="text-destructive size-5" />
                   Flagged
                 </h2>
                 <div className="grid gap-3">
-                  {analysis.riskyBehaviors.map((b, i) => (
+                  {shownAnalysis.riskyBehaviors.map((b, i) => (
                     <Card key={i}>
                       <CardContent className="flex items-start gap-4 py-4">
                         <SeverityBadge severity={b.severity} />
@@ -333,7 +388,7 @@ function InsightsPage() {
             )}
 
             {/* Normal Behaviors */}
-            {analysis.normalBehaviors.length > 0 && (
+            {shownAnalysis.normalBehaviors.length > 0 && (
               <section className="space-y-3">
                 <h2 className="flex items-center gap-2 text-lg font-semibold">
                   <ShieldCheck className="size-5 text-emerald-400" />
@@ -341,7 +396,7 @@ function InsightsPage() {
                 </h2>
                 <Card>
                   <CardContent className="space-y-3 py-4">
-                    {analysis.normalBehaviors.map((b, i) => (
+                    {shownAnalysis.normalBehaviors.map((b, i) => (
                       <div key={i} className="flex items-start gap-3">
                         <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-400" />
                         <div className="space-y-0.5">
@@ -368,13 +423,40 @@ function InsightsPage() {
             )}
           </div>
 
-          {logs.length === 0 && !loadingLogs ? (
-            <Card>
-              <CardContent className="text-muted-foreground py-10 text-center text-sm">
-                No events yet. They show up here once this ledger connects or
-                signs something.
-              </CardContent>
-            </Card>
+          {logs.length === 0 ? (
+            loadingLogs ? (
+              <Card>
+                <CardContent className="text-muted-foreground py-10 text-center text-sm">
+                  Loading events…
+                </CardContent>
+              </Card>
+            ) : logsFailed ? (
+              <EmptyState
+                title="Events aren't available right now"
+                action={!analysisFailed && retryButton}
+              >
+                This doesn&apos;t mean the ledger has no activity. The log just
+                couldn&apos;t be loaded.
+              </EmptyState>
+            ) : (
+              <EmptyState
+                title="No events yet"
+                action={
+                  <a
+                    href="/dashboard"
+                    className={buttonVariants({
+                      variant: "outline",
+                      size: "sm",
+                    })}
+                  >
+                    Go to Wallet
+                  </a>
+                }
+              >
+                Connect this ledger on the Wallet page or send a transfer. New
+                events can take about 30 seconds to show up.
+              </EmptyState>
+            )
           ) : (
             <Card className="overflow-hidden p-0">
               <div className="overflow-x-auto">
