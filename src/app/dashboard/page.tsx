@@ -1663,10 +1663,13 @@ export default function HomePage() {
               <div className="bg-muted space-y-1 rounded-lg p-4 text-sm">
                 <p className="font-medium">Contact Support</p>
                 <p className="text-muted-foreground">
-                  Email: support@cryptx.dev
-                </p>
-                <p className="text-muted-foreground">
-                  Discord: discord.gg/cryptx
+                  Email:{" "}
+                  <a
+                    href="mailto:krackedkhalili@gmail.com"
+                    className="text-foreground underline underline-offset-4"
+                  >
+                    krackedkhalili@gmail.com
+                  </a>
                 </p>
                 <p className="text-muted-foreground">
                   Reference ID: {blacklistedDevice.ledger}-blocked
