@@ -5,6 +5,7 @@ import { z } from "zod";
 import { safeIngestLedgerEvent } from "@/lib/logging/ingest";
 import { getWalletA, getWalletB, sendTransfer } from "@/lib/solana";
 import { getAuditDeviceId, isRequestBlocked } from "@/lib/security/requestGate";
+import { canSendTransfers } from "@/lib/security/transferAccess";
 
 const schema = z.object({
   from: z.enum(["A", "B"]),
@@ -15,6 +16,23 @@ export async function POST(req: Request) {
   const { ip, deviceId } = await getAuditDeviceId(req);
   if (await isRequestBlocked(ip, deviceId)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  if (!(await canSendTransfers())) {
+    await safeIngestLedgerEvent(
+      {
+        ipAddress: ip,
+        deviceId,
+        action: "SEND_TX",
+        status: "FAIL",
+        metadata: { route: "/api/transfer", reason: "account_not_approved" },
+      },
+      { ingestion: "server" },
+    );
+    return NextResponse.json(
+      { error: "Your account isn't approved to send transfers." },
+      { status: 403 },
+    );
   }
 
   try {

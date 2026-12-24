@@ -4,6 +4,7 @@ import { PublicKey } from "@solana/web3.js";
 import { safeIngestLedgerEvent } from "@/lib/logging/ingest";
 import { getBalance } from "@/lib/solana";
 import { getAuditDeviceId, isRequestBlocked } from "@/lib/security/requestGate";
+import { canSendTransfers } from "@/lib/security/transferAccess";
 
 export async function GET(req: Request) {
   const { ip, deviceId } = await getAuditDeviceId(req);
@@ -38,6 +39,7 @@ export async function GET(req: Request) {
     return NextResponse.json({
       ledgerA: { address: pubA.toBase58(), balance: balanceA },
       ledgerB: { address: pubB.toBase58(), balance: balanceB },
+      canSend: await canSendTransfers(),
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";

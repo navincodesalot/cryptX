@@ -8,6 +8,7 @@ import {
   BarChart2,
   Cpu,
   Download,
+  Eye,
   LogOut,
   Plus,
   RefreshCw,
@@ -73,6 +74,8 @@ interface WalletInfo {
 interface BalanceResponse {
   ledgerA: WalletInfo;
   ledgerB: WalletInfo;
+  /** False when this account may only look, not send. The server enforces it too. */
+  canSend: boolean;
 }
 interface TxRecord {
   signature: string;
@@ -437,6 +440,7 @@ export default function HomePage() {
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [balancesFailed, setBalancesFailed] = useState(false);
   const [historyFailed, setHistoryFailed] = useState(false);
+  const [canSend, setCanSend] = useState(true);
   const online = useOnline();
   const [sendingFrom, setSendingFrom] = useState<"A" | "B" | null>(null);
   const [awaitingHw, setAwaitingHw] = useState<"A" | "B" | null>(null);
@@ -516,6 +520,7 @@ export default function HomePage() {
       const data = (await res.json()) as BalanceResponse;
       setLedgerA(data.ledgerA);
       setLedgerB(data.ledgerB);
+      setCanSend(data.canSend);
       setBalancesFailed(false);
     } catch {
       // Keep the last known balances; the page shows a notice.
@@ -1098,7 +1103,9 @@ export default function HomePage() {
   const walletsEmpty = ledgerA?.balance === 0 && ledgerB?.balance === 0;
 
   let firstTransferHint = "Enter an amount on a ledger above and press Send.";
-  if (walletsEmpty) {
+  if (!canSend) {
+    firstTransferHint = "Transfers between the two ledgers will show up here.";
+  } else if (walletsEmpty) {
     firstTransferHint =
       "Both wallets are empty. Copy an address above and get free testnet SOL from the faucet, then send some to the other ledger.";
   } else if (HARDWARE_MODE && !hwStateA.connected && !hwStateB.connected) {
@@ -1173,6 +1180,13 @@ export default function HomePage() {
 
           {!online && <OfflineNotice />}
 
+          {!canSend && (
+            <Notice icon={Eye} title="View only">
+              You can look around, but only approved accounts with a verified
+              email can send transfers.
+            </Notice>
+          )}
+
           {online && !refreshing && (balancesFailed || historyFailed) && (
             <Notice
               icon={AlertTriangle}
@@ -1244,6 +1258,7 @@ export default function HomePage() {
               connectingHardware={connectingHw === "A"}
               hasSerial={hasSerial}
               isBlacklisted={blacklistedDevice?.ledger === "A"}
+              canSend={canSend}
               sendAmount={sendAmountA}
               setSendAmount={setSendAmountA}
               onSend={(amount) => handleTransfer("A", amount)}
@@ -1264,6 +1279,7 @@ export default function HomePage() {
               connectingHardware={connectingHw === "B"}
               hasSerial={hasSerial}
               isBlacklisted={blacklistedDevice?.ledger === "B"}
+              canSend={canSend}
               sendAmount={sendAmountB}
               setSendAmount={setSendAmountB}
               onSend={(amount) => handleTransfer("B", amount)}
@@ -1326,6 +1342,7 @@ export default function HomePage() {
                 <EmptyState
                   title="No transfers yet"
                   action={
+                    canSend &&
                     walletsEmpty && (
                       <a
                         href="https://faucet.solana.com"
@@ -1730,6 +1747,7 @@ function LedgerCard({
   connectingHardware,
   hasSerial,
   isBlacklisted,
+  canSend,
   sendAmount,
   setSendAmount,
   onSend,
@@ -1749,6 +1767,7 @@ function LedgerCard({
   connectingHardware: boolean;
   hasSerial: boolean;
   isBlacklisted: boolean;
+  canSend: boolean;
   sendAmount: string;
   setSendAmount: (v: string) => void;
   onSend: (amount: number) => void;
@@ -1783,8 +1802,10 @@ function LedgerCard({
   let sendLabel = `Send ${amountValid ? parsedAmount : "—"} SOL`;
   if (awaitingHardware) sendLabel = "Enter PIN on device…";
   else if (sendingNow) sendLabel = "Sending…";
+  else if (!canSend) sendLabel = "View only";
 
   const sendDisabled =
+    !canSend ||
     busy ||
     isBlacklisted ||
     !amountValid ||
