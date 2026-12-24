@@ -92,6 +92,12 @@ interface HistoryResponse {
   /** True when more txs exist on-chain than this list (API caps merged results). */
   hasMore?: boolean;
 }
+/** From /api/transfer/prepare: the exact transfer the device is asked to approve. */
+interface PreparedTransfer {
+  lamports: number;
+  blockhash: string;
+  error?: string;
+}
 interface ApiResponse {
   signature?: string;
   error?: string;
@@ -948,6 +954,8 @@ export default function HomePage() {
   const handleTransfer = async (from: "A" | "B", amount: number) => {
     setSendingFrom(from);
     try {
+      let body: Record<string, unknown> = { from, amount };
+
       if (HARDWARE_MODE) {
         const device = from === "A" ? deviceARef.current : deviceBRef.current;
         const hw = from === "A" ? hwStateA : hwStateB;
@@ -963,17 +971,28 @@ export default function HomePage() {
           return;
         }
 
+        const prepRes = await fetch("/api/transfer/prepare", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ from, amount }),
+        });
+        const prepared = (await prepRes.json()) as PreparedTransfer;
+        if (!prepRes.ok) {
+          toast.error(prepared.error ?? "Couldn't prepare the transfer");
+          return;
+        }
+
         setAwaitingHw(from);
         toast.loading(`Enter PIN on Ledger ${from}…`, {
           id: "hw-confirm",
         });
 
-        await device.send("SIGN");
+        await device.send(`SIGNTX ${prepared.lamports} ${prepared.blockhash}`);
 
         const result = await device
           .waitFor(
             (l) =>
-              l === "CONFIRMED" ||
+              l.startsWith("APPROVED:") ||
               l === "REJECTED" ||
               l === "WIPED" ||
               l.startsWith("ERR:"),
@@ -1025,6 +1044,11 @@ export default function HomePage() {
           toast.error("Transaction timed out waiting for PIN");
           return;
         }
+        // Firmware from before v6 doesn't know SIGNTX.
+        if (result.startsWith("ERR:UNKNOWN")) {
+          toast.error(`Ledger ${from} needs the latest firmware to send.`);
+          return;
+        }
         if (result.startsWith("ERR:")) {
           void sendClientLedgerLog(
             {
@@ -1038,7 +1062,7 @@ export default function HomePage() {
           toast.error(result);
           return;
         }
-        if (result !== "CONFIRMED") {
+        if (!result.startsWith("APPROVED:")) {
           void sendClientLedgerLog(
             {
               deviceId: logDev,
@@ -1061,12 +1085,19 @@ export default function HomePage() {
           },
           { usbConnected: true },
         );
+
+        body = {
+          from,
+          lamports: prepared.lamports,
+          blockhash: prepared.blockhash,
+          approval: result.slice("APPROVED:".length),
+        };
       }
 
       const res = await fetch("/api/transfer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ from, amount }),
+        body: JSON.stringify(body),
       });
       const data = (await res.json()) as ApiResponse;
 

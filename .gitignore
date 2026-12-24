@@ -47,3 +47,6 @@ yarn-error.log*
 
 # seed phrase hashes (server-generated)
 /data
+
+# ledger approval key (made by firmware/make-key.mjs)
+/firmware/ledger/secrets.h

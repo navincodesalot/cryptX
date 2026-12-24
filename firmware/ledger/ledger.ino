@@ -1,5 +1,5 @@
 /*
- * cryptX Ledger — Arduino Uno R3  (v5 — SipHash AUTH + derived keys)
+ * cryptX Ledger — Arduino Uno R3  (v6 — signed transfer approvals)
  * ───────────────────────────────────────────────────────────────────────────
  * Hardware wallet simulator for Solana transactions.
  * Grove LCD RGB Backlight + 2 buttons + EEPROM-backed state machine.
@@ -36,31 +36,35 @@
  *
  * SERIAL PROTOCOL  (115200 baud, newline-terminated)
  * ────────────────────────────────────────────────────
- *   On boot / META: META:SIG=<6 hex>;SALT=<16 hex>  (host stores for AUTH)
+ *   On boot / META: META:SIG=<6 hex>;SALT=<16 hex>  (SALT identifies the device)
  *   PING            → PONG
  *   STATE           → STATE:<mode>,<id>,<pin_set>,<fails>,<seed_set>,<seed_ack>
  *   SETID <X>       → ID_SAVED | ERR:ID_LOCKED | ERR:BAD_ID
- *   FACTORY_RESET   → FACTORY_OK — full EEPROM wipe, salt rotate, ID=A, MODE_INIT
+ *   FACTORY_RESET   → FACTORY_OK — full EEPROM wipe, salt rotate, MODE_INIT.
+ *                     ERR:LOCKED once a PIN is set, unless the seed was just verified.
  *   SEED_ACK        → SEED_ACKED then enters SET_PIN (MODE_INIT + registered only)
- *   MODE <n>        → mode switch (with guards)
- *   SIGN            → PENDING (then PIN entry on device)
+ *   MODE <n>        → mode switch (MODE 1 is refused once a PIN is set)
+ *   SIGNTX <lamports> <blockhash, 64 hex>
+ *                   → PENDING, shows the amount, then PIN entry on device
  *   CANCEL          → READY  (same as holding both buttons 5s while SIGNING)
  *   RECOVER         → wipes + generates new seed + enters SET_PIN (requires prior SEED_OK)
  *   SEED_VERIFY     → start 12-word index check (MODE_WIPED only)
- *   SVI <0-2047>    → submit one expected word index (after SEED_VERIFY); 12th match → SEED_OK
- *   CHALLENGE       → NONCE:<8 hex bytes>
- *   AUTH <hex>      → STATS:<c>,<r>,<streak>,<locked>  |  AUTH_FAIL  |  AUTH_LOCKOUT
+ *   SVI <0-2047>    → submit one word index (after SEED_VERIFY); result only after the 12th
  *   RESET_STATS     → STATS_RESET
  *   UNLOCK          → UNLOCKED  (WIPED: same as RECOVER — needs SEED_OK first)
  *
  *   After SETID (new registration), device prints:
  *     SEED_BEGIN / SEED_IDX:<0-2047> ×12 / SEED_END  (indices = BIP-39 English list)
  *   SEED_VERIFY     → SVI_READY  (MODE_WIPED + seed stored)
- *   SVI <n>         → SVI_NEXT ×11 then SEED_OK  |  SEED_BAD on wrong index
+ *   SVI <n>         → SVI_NEXT ×11 then SEED_OK | SEED_BAD
  *
- * AUTH: host sends SipHash-2-4(authKey, nonce_8_bytes) as 16 hex chars.
- * authKey is derived from chip signature + EEPROM salt + device id + runtime
- * peppers (see src/lib/ledgerSipAuth.ts — keep in sync).
+ * APPROVALS
+ * ─────────
+ *   After the right PIN the device prints APPROVED:<16 hex>, which is
+ *   SipHash-2-4(LEDGER_KEY, 0x01 | device id | lamports u64 LE | blockhash).
+ *   The server holds the same key and won't send without a matching value, so an
+ *   approval is good for one amount from one ledger, until the blockhash expires.
+ *   Keep in sync with src/lib/security/ledgerApproval.ts.
  *
  * UNSOLICITED OUTPUT (emitted on events)
  * ──────────────────────────────────────
@@ -69,6 +73,7 @@
  *   PIN_OK                PIN accepted
  *   PIN_FAIL:<remaining>  wrong PIN, N attempts left
  *   WIPED                 3 strikes, device wiped
+ *   APPROVED:<16 hex>     proof of approval for the server
  *   CONFIRMED             transaction approved
  *   REJECTED              transaction rejected (timeout/cancel)
  *   SIGN_CANCEL:<n>       during SIGNING, hold-to-cancel countdown (n = 5…1 sec left)
@@ -89,7 +94,7 @@
  *   0x0E  1B  Consecutive reject streak
  *   0x0F  1B  Magic byte        (0xCC) — plaintext
  *   0x10  8B  Per-device salt   — plaintext
- *   0x18  1B  AUTH fail counter
+ *   0x18  1B  (unused, was AUTH fail counter)
  *   0x19  1B  Seed set flag    (0xAA = 12 word indices stored) — plaintext
  *   0x1A  24B 12× uint16 LE BIP39 word indices (0–2047) — plaintext (survives PIN wipe)
  *   0x32  1B  Wiped flag       (0xBB = PIN-fail wiped) — plaintext (survives salt rotation)
@@ -97,8 +102,10 @@
  *
  * SECRET KEY
  * ──────────
- *   Keys are derived at runtime from chip signature + EEPROM salt + peppers.
- *   See loadPepperK0 / loadPepperK1 — keep in sync with src/lib/ledgerSipAuth.ts
+ *   LEDGER_KEY comes from secrets.h (made by firmware/make-key.mjs, never
+ *   committed) and is never sent over serial. Without lock bits, someone holding
+ *   the board can still read it out of flash with a programmer.
+ *   The EEPROM mask is derived from public values; it hides data, not secrets.
  */
 
 #include <Wire.h>
@@ -106,6 +113,12 @@
 #include <stdint.h>
 #include <avr/boot.h>
 #include "rgb_lcd.h"
+
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
+#error "secrets.h is missing. Run: node firmware/make-key.mjs A  (or B)"
+#endif
 
 rgb_lcd lcd;
 
@@ -122,7 +135,6 @@ rgb_lcd lcd;
 #define ADDR_MAGIC           0x0F
 #define ADDR_SALT_START      0x10   // 8 bytes: 0x10–0x17  (plaintext)
 #define ADDR_SALT_END        0x17
-#define ADDR_AUTH_FAILS      0x18
 #define ADDR_SEED_FLAG       0x19
 #define ADDR_SEED_IDX0       0x1A   // 12 × uint16 LE → …0x31
 #define ADDR_WIPED_FLAG      0x32   // plaintext — survives salt rotation; 0xBB = wiped
@@ -140,7 +152,6 @@ rgb_lcd lcd;
 #define PIN_LENGTH           6
 #define MAX_PIN_FAILS        3
 #define MAX_CONSEC_REJECTS   5
-#define MAX_AUTH_FAILS       10
 
 // ── Hardware pins ────────────────────────────────────────────────────────────
 #define PIN_BTN1  2
@@ -172,25 +183,27 @@ uint8_t       tempPin[PIN_LENGTH];  // holds first entry during confirm flow
 // Signing timeout
 unsigned long signStartTime  = 0;
 
-// Challenge-response
-uint8_t       currentNonce[8];
-bool          nonceIssued    = false;
+// Transfer waiting for approval: 0x01 | device id | lamports u64 LE | blockhash
+#define TX_MSG_LEN 42
+const uint8_t LEDGER_KEY_BYTES[16] = LEDGER_KEY;
+uint8_t       txMsg[TX_MSG_LEN];
+char          txHeader[17]   = "";   // amount shown while the PIN is entered
 
 // Seed phrase (12 BIP39 word indices 0–2047, stored plaintext in EEPROM)
 bool          recoverSeedOk  = false;
 bool          sviActive      = false;
 uint8_t       sviCount       = 0;
+bool          sviMismatch    = false;  // reported only after all 12 words
 
-// Derived keys (rebuilt from sig + salt + peppers at runtime)
+// EEPROM mask (rebuilt from sig + salt + peppers at runtime)
 uint8_t       gStorageKey[16];
-uint8_t       gAuthKey[16];
 uint8_t       gChipSig[3];
 
 // Forward declaration
 void enterMode(Mode m);
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// SipHash-2-4 (64-bit) — must match src/lib/ledgerSipAuth.ts
+// SipHash-2-4 (64-bit) — must match src/lib/siphash.ts
 // ═══════════════════════════════════════════════════════════════════════════════
 
 static uint64_t rotl64(uint64_t x, uint8_t b) {
@@ -257,18 +270,8 @@ static uint64_t cx_siphash24(const uint8_t* key16, const uint8_t* msg, uint8_t l
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// Peppers — keep in sync with src/lib/ledgerSipAuth.ts
+// Peppers for the EEPROM mask
 // ═══════════════════════════════════════════════════════════════════════════════
-
-void loadPepperK0(uint8_t k[16]) {
-  const uint8_t s[] = { 0x4B, 0x72, 0x79, 0x70, 0x74, 0x58, 0x21, 0x01 };
-  for (uint8_t i = 0; i < 16; i++) k[i] = s[i % 8] ^ (i * 17 + 3);
-}
-
-void loadPepperK1(uint8_t k[16]) {
-  const uint8_t s[] = { 0x58, 0x21, 0x4B, 0x01, 0x72, 0x79, 0x70, 0x74 };
-  for (uint8_t i = 0; i < 16; i++) k[i] = s[i % 8] ^ (i * 31 + 5);
-}
 
 void loadPepperStorage0(uint8_t k[16]) {
   const uint8_t s[] = { 0x70, 0x74, 0x58, 0x21, 0x4B, 0x72, 0x79, 0x01 };
@@ -301,13 +304,6 @@ void buildMaterialStorage(uint8_t buf[16], const uint8_t sig[3], const uint8_t s
   buf[12] = 'S'; buf[13] = 'T'; buf[14] = 'R'; buf[15] = 'G';
 }
 
-void buildMaterialAuth(uint8_t buf[16], const uint8_t sig[3], const uint8_t salt[8], char dev) {
-  buf[0] = sig[0]; buf[1] = sig[1]; buf[2] = sig[2];
-  for (uint8_t i = 0; i < 8; i++) buf[3 + i] = salt[i];
-  buf[11] = (uint8_t)dev;
-  buf[12] = 'c'; buf[13] = 'r'; buf[14] = 'y'; buf[15] = 'p';
-}
-
 void deriveStorageKeysFromSigSalt(const uint8_t sig[3], const uint8_t salt[8]) {
   uint8_t mat[16];
   buildMaterialStorage(mat, sig, salt);
@@ -320,31 +316,19 @@ void deriveStorageKeysFromSigSalt(const uint8_t sig[3], const uint8_t salt[8]) {
   u64_to_le(hb, gStorageKey + 8);
 }
 
-void rebuildAuthKey(const uint8_t sig[3], const uint8_t salt[8], char dev) {
-  uint8_t mat[16];
-  buildMaterialAuth(mat, sig, salt, dev);
-  uint8_t pk0[16], pk1[16];
-  loadPepperK0(pk0);
-  loadPepperK1(pk1);
-  uint64_t ha = cx_siphash24(pk0, mat, 16);
-  uint64_t hb = cx_siphash24(pk1, mat, 16);
-  u64_to_le(ha, gAuthKey);
-  u64_to_le(hb, gAuthKey + 8);
-}
-
 // ── META line ─────────────────────────────────────────────────────────────────
 
 void printHex(const uint8_t* p, uint8_t n) {
   for (uint8_t i = 0; i < n; i++) {
-    if (p[i] < 0x10) Serial.print("0");
+    if (p[i] < 0x10) Serial.print(F("0"));
     Serial.print(p[i], HEX);
   }
 }
 
 void printMetaLine(const uint8_t sig[3], const uint8_t salt[8]) {
-  Serial.print("META:SIG=");
+  Serial.print(F("META:SIG="));
   printHex(sig, 3);
-  Serial.print(";SALT=");
+  Serial.print(F(";SALT="));
   printHex(salt, 8);
   Serial.println();
 }
@@ -463,7 +447,6 @@ void wipeEEPROM() {
   eepromWrite16(ADDR_CONFIRM_COUNT, 0);
   eepromWrite16(ADDR_REJECT_COUNT, 0);
   eepromWrite(ADDR_CONSEC_REJECTS, 0);
-  eepromWrite(ADDR_AUTH_FAILS, 0);
   EEPROM.write(ADDR_WIPED_FLAG, 0x00);
   EEPROM.write(ADDR_SEED_HOST_ACK, 0x00);
   clearSeedPlain();
@@ -501,12 +484,12 @@ static void generateAndStoreSeed() {
 }
 
 static void printSeedToSerial() {
-  Serial.println("SEED_BEGIN");
+  Serial.println(F("SEED_BEGIN"));
   for (uint8_t i = 0; i < 12; i++) {
-    Serial.print("SEED_IDX:");
+    Serial.print(F("SEED_IDX:"));
     Serial.println(readSeedIndex(i));
   }
-  Serial.println("SEED_END");
+  Serial.println(F("SEED_END"));
 }
 
 /** Full security wipe but keep seed indices + device ID so recovery stays possible after PIN wipe */
@@ -591,33 +574,6 @@ void resetStats() {
   eepromWrite16(ADDR_CONFIRM_COUNT, 0);
   eepromWrite16(ADDR_REJECT_COUNT, 0);
   eepromWrite(ADDR_CONSEC_REJECTS, 0);
-  eepromWrite(ADDR_AUTH_FAILS, 0);
-}
-
-// ── AUTH fail tracking ────────────────────────────────────────────────────────
-
-uint8_t getAuthFails() {
-  return eepromRead(ADDR_AUTH_FAILS);
-}
-
-void clearAuthFails() {
-  eepromWrite(ADDR_AUTH_FAILS, 0);
-}
-
-void recordAuthFail() {
-  uint8_t f = (uint8_t)(getAuthFails() + 1);
-  eepromWrite(ADDR_AUTH_FAILS, f);
-  if (f >= MAX_AUTH_FAILS) {
-    wipeEEPROM();
-    deviceId = '?';
-    readDeviceSignature(gChipSig);
-    uint8_t s[8];
-    readSaltPlain(s);
-    deriveStorageKeysFromSigSalt(gChipSig, s);
-    rebuildAuthKey(gChipSig, s, deviceId);
-    Serial.println("AUTH_LOCKOUT");
-    enterMode(MODE_INIT);
-  }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -668,7 +624,7 @@ void enterMode(Mode m) {
   currentMode = m;
   pinPos = 0;
 
-  Serial.print("STATE:");
+  Serial.print(F("STATE:"));
   Serial.println(modeName(m));
 
   switch (m) {
@@ -685,7 +641,7 @@ void enterMode(Mode m) {
         else                 snprintf(hdr, sizeof(hdr), "Create PIN:");
         lcdShowPinProgress(hdr, 0);
       }
-      Serial.println("PIN_PROGRESS:0");
+      Serial.println(F("PIN_PROGRESS:0"));
       break;
 
     case MODE_CONFIRM_PIN:
@@ -696,7 +652,7 @@ void enterMode(Mode m) {
         else                 snprintf(hdr, sizeof(hdr), "Confirm PIN:");
         lcdShowPinProgress(hdr, 0);
       }
-      Serial.println("PIN_PROGRESS:0");
+      Serial.println(F("PIN_PROGRESS:0"));
       break;
 
     case MODE_READY:
@@ -710,9 +666,9 @@ void enterMode(Mode m) {
 
     case MODE_SIGNING:
       lcd.setRGB(255, 255, 255);
-      lcdShowPinProgress("Sign: Enter PIN", 0);
+      lcdShowPinProgress(txHeader, 0);
       signStartTime = millis();
-      Serial.println("PIN_PROGRESS:0");
+      Serial.println(F("PIN_PROGRESS:0"));
       break;
 
     case MODE_WIPED:
@@ -723,46 +679,60 @@ void enterMode(Mode m) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// Challenge-response (SipHash-2-4 based)
+// Transfer approval
 // ═══════════════════════════════════════════════════════════════════════════════
 
-void generateNonce(uint8_t* nonce) {
-  for (uint8_t i = 0; i < 8; i++) {
-    uint16_t a = analogRead(A0);
-    unsigned long u = micros();
-    unsigned long t = millis();
-    nonce[i] = (uint8_t)(a ^ (u >> (i % 4)) ^ (t >> ((i + 1) % 4)) ^ (i * 31) ^ (i << 3));
-    delayMicroseconds(37 + i * 3);
-  }
-}
-
+// 0–15, or 255 if c isn't a hex digit
 uint8_t hexCharToInt(char c) {
   if (c >= '0' && c <= '9') return c - '0';
   if (c >= 'a' && c <= 'f') return c - 'a' + 10;
   if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  return 0;
+  return 255;
 }
 
-bool verifyAuth(const String& hexResponse) {
-  if (hexResponse.length() != 16) return false;
-  uint8_t expect[8];
-  uint64_t tag = cx_siphash24(gAuthKey, currentNonce, 8);
-  u64_to_le(tag, expect);
-  for (uint8_t i = 0; i < 8; i++) {
-    char hi = hexResponse.charAt(i * 2);
-    char lo = hexResponse.charAt(i * 2 + 1);
-    uint8_t val = (uint8_t)((hexCharToInt(hi) << 4) | hexCharToInt(lo));
-    if (val != expect[i]) return false;
+/** Writes "0.01 SOL to B" to txHeader, dropping " to B" if it won't fit in 16 characters. */
+void formatTxHeader(uint64_t lamports) {
+  char frac[10];
+  uint32_t whole = (uint32_t)(lamports / 1000000000ULL);
+  uint32_t rest  = (uint32_t)(lamports % 1000000000ULL);
+  snprintf(frac, sizeof(frac), "%09lu", (unsigned long)rest);
+  uint8_t n = 9;
+  while (n > 1 && frac[n - 1] == '0') frac[--n] = '\0';
+
+  int len = snprintf(txHeader, sizeof(txHeader), "%lu.%s SOL", (unsigned long)whole, frac);
+  if (len <= 11 && (deviceId == 'A' || deviceId == 'B')) {
+    strcat(txHeader, deviceId == 'A' ? " to B" : " to A");
   }
+}
+
+/** Parses "<lamports> <64 hex>" into txMsg and txHeader. */
+bool loadTransfer(const char* p) {
+  uint64_t lamports = 0;
+  uint8_t digits = 0;
+  while (*p >= '0' && *p <= '9') {
+    if (++digits > 11) return false;   // under 100 SOL, so the amount always fits the LCD
+    lamports = lamports * 10 + (*p++ - '0');
+  }
+  if (lamports == 0 || *p++ != ' ' || strlen(p) != 64) return false;
+
+  txMsg[0] = 0x01;
+  txMsg[1] = (uint8_t)deviceId;
+  u64_to_le(lamports, txMsg + 2);
+  for (uint8_t i = 0; i < 32; i++) {
+    uint8_t hi = hexCharToInt(p[i * 2]);
+    uint8_t lo = hexCharToInt(p[i * 2 + 1]);
+    if (hi > 15 || lo > 15) return false;
+    txMsg[10 + i] = (uint8_t)((hi << 4) | lo);
+  }
+  formatTxHeader(lamports);
   return true;
 }
 
-void printNonce(const uint8_t* nonce) {
-  Serial.print("NONCE:");
-  for (uint8_t i = 0; i < 8; i++) {
-    if (nonce[i] < 0x10) Serial.print("0");
-    Serial.print(nonce[i], HEX);
-  }
+void printApproval() {
+  uint8_t tag[8];
+  u64_to_le(cx_siphash24(LEDGER_KEY_BYTES, txMsg, TX_MSG_LEN), tag);
+  Serial.print(F("APPROVED:"));
+  printHex(tag, 8);
   Serial.println();
 }
 
@@ -772,28 +742,28 @@ void printStats() {
   uint8_t  streak   = eepromRead(ADDR_CONSEC_REJECTS);
   uint8_t  locked   = (currentMode == MODE_WIPED) ? 1 : 0;
 
-  Serial.print("STATS:");
+  Serial.print(F("STATS:"));
   Serial.print(confirms);
-  Serial.print(",");
+  Serial.print(F(","));
   Serial.print(rejects);
-  Serial.print(",");
+  Serial.print(F(","));
   Serial.print(streak);
-  Serial.print(",");
+  Serial.print(F(","));
   Serial.println(locked);
 }
 
 void printState() {
-  Serial.print("STATE:");
+  Serial.print(F("STATE:"));
   Serial.print(modeName(currentMode));
-  Serial.print(",");
+  Serial.print(F(","));
   Serial.print(deviceId);
-  Serial.print(",");
+  Serial.print(F(","));
   Serial.print(isPinSet() ? "1" : "0");
-  Serial.print(",");
+  Serial.print(F(","));
   Serial.print(getPinFails());
-  Serial.print(",");
+  Serial.print(F(","));
   Serial.print(isSeedSetPlain() ? "1" : "0");
-  Serial.print(",");
+  Serial.print(F(","));
   Serial.println(EEPROM.read(ADDR_SEED_HOST_ACK) == SEED_HOST_ACK_VAL ? "1" : "0");
 }
 
@@ -863,16 +833,13 @@ void finalizeSixDigitPin() {
     }
     if (match) {
       savePin(pinBuf);
-      Serial.println("PIN_OK");
+      Serial.println(F("PIN_OK"));
       lcd.setRGB(255, 255, 255);
       lcdShow("PIN Saved!", "");
       delay(1500);
-      uint8_t saltAfter[8];
-      readSaltPlain(saltAfter);
-      rebuildAuthKey(gChipSig, saltAfter, deviceId);
       enterMode(MODE_READY);
     } else {
-      Serial.println("PIN_MISMATCH");
+      Serial.println(F("PIN_MISMATCH"));
       lcd.setRGB(255, 255, 255);
       lcdShow("PINs don't", "match! Retry...");
       delay(2000);
@@ -883,8 +850,9 @@ void finalizeSixDigitPin() {
     if (checkPin(pinBuf)) {
       setPinFails(0);
       logConfirm();
-      Serial.println("PIN_OK");
-      Serial.println("CONFIRMED");
+      Serial.println(F("PIN_OK"));
+      printApproval();
+      Serial.println(F("CONFIRMED"));
       lcd.setRGB(255, 255, 255);
       lcdShow("TX Approved!", "");
       delay(2000);
@@ -896,17 +864,16 @@ void finalizeSixDigitPin() {
 
       if (fails >= MAX_PIN_FAILS) {
         pinFailWipePreserveSeed();   // preserves ID + seed, marks DEV_STATE_WIPED
-        Serial.println("WIPED");
+        Serial.println(F("WIPED"));
         // deviceId kept as-is — it was preserved in EEPROM by pinFailWipePreserveSeed
         readDeviceSignature(gChipSig);
         uint8_t salt[8];
         readSaltPlain(salt);
         deriveStorageKeysFromSigSalt(gChipSig, salt);
-        rebuildAuthKey(gChipSig, salt, deviceId);
         enterMode(MODE_WIPED);
       } else {
         uint8_t left = MAX_PIN_FAILS - fails;
-        Serial.print("PIN_FAIL:");
+        Serial.print(F("PIN_FAIL:"));
         Serial.println(left);
 
         lcd.setRGB(255, 255, 255);
@@ -917,8 +884,8 @@ void finalizeSixDigitPin() {
 
         pinPos = 0;
         lcd.setRGB(255, 255, 255);
-        lcdShowPinProgress("Sign: Enter PIN", 0);
-        Serial.println("PIN_PROGRESS:0");
+        lcdShowPinProgress(txHeader, 0);
+        Serial.println(F("PIN_PROGRESS:0"));
       }
     }
   }
@@ -931,7 +898,7 @@ void handlePinButton(uint8_t btn) {
   pinBuf[pinPos] = btn;
   pinPos++;
 
-  Serial.print("PIN_PROGRESS:");
+  Serial.print(F("PIN_PROGRESS:"));
   Serial.println(pinPos);
 
   char header[17];
@@ -942,7 +909,7 @@ void handlePinButton(uint8_t btn) {
     if (deviceId != '?') snprintf(header, sizeof(header), "%c: Confirm PIN", deviceId);
     else                 snprintf(header, sizeof(header), "Confirm PIN:");
   } else {
-    snprintf(header, sizeof(header), "Sign: Enter PIN");
+    strcpy(header, txHeader);
   }
 
   lcdShowPinProgress(header, pinPos);
@@ -964,7 +931,7 @@ void readSerial() {
       inputBuf.trim();
       if (inputBuf.length() > 0) handleCmd(inputBuf);
       inputBuf = "";
-    } else {
+    } else if (inputBuf.length() < 96) {   // longest command is SIGNTX, 83 characters
       inputBuf += c;
     }
   }
@@ -982,7 +949,7 @@ void handleCmd(const String& cmdIn) {
   readSaltPlain(salt);
 
   if (cmd == "PING") {
-    Serial.println("PONG");
+    Serial.println(F("PONG"));
 
   } else if (cmd == "META") {
     printMetaLine(gChipSig, salt);
@@ -992,29 +959,28 @@ void handleCmd(const String& cmdIn) {
 
   } else if (cmd.startsWith("SETID ")) {
     if (currentMode == MODE_WIPED) {
-      Serial.println("ERR:WIPED");
+      Serial.println(F("ERR:WIPED"));
       return;
     }
     if (cmd.length() != 7) {
-      Serial.println("ERR:BAD_ID");
+      Serial.println(F("ERR:BAD_ID"));
       return;
     }
     char newId = cmd.charAt(6);
     if (newId < 'A' || newId > 'Z') {
-      Serial.println("ERR:BAD_ID");
+      Serial.println(F("ERR:BAD_ID"));
       return;
     }
     char stored = (char)eepromRead(ADDR_DEVICE_ID);
     if (isPinSet() && stored != newId) {
-      Serial.println("ERR:ID_LOCKED");
+      Serial.println(F("ERR:ID_LOCKED"));
       return;
     }
     if (isPinSet() && stored == newId) {
       deviceId = newId;
-      Serial.println("ID_SAVED");
-      Serial.print("DEVICE:");
+      Serial.println(F("ID_SAVED"));
+      Serial.print(F("DEVICE:"));
       Serial.println(deviceId);
-      rebuildAuthKey(gChipSig, salt, deviceId);
       return;
     }
 
@@ -1022,10 +988,9 @@ void handleCmd(const String& cmdIn) {
     eepromWrite(ADDR_DEVICE_ID, (uint8_t)newId);
     eepromWrite(ADDR_DEV_STATE, 1);  // REGISTERED
     EEPROM.write(ADDR_SEED_HOST_ACK, 0x00);  // must SEED_ACK before SET_PIN (incl. after reboot)
-    Serial.println("ID_SAVED");
-    Serial.print("DEVICE:");
+    Serial.println(F("ID_SAVED"));
+    Serial.print(F("DEVICE:"));
     Serial.println(deviceId);
-    rebuildAuthKey(gChipSig, salt, deviceId);
 
     if (!isSeedSetPlain()) {
       generateAndStoreSeed();
@@ -1046,103 +1011,100 @@ void handleCmd(const String& cmdIn) {
     switch (m) {
       case 1:
         if (currentMode == MODE_WIPED) {
-          Serial.println("ERR:WIPED");
+          Serial.println(F("ERR:WIPED"));
+        } else if (isPinSet()) {
+          Serial.println(F("ERR:PIN_SET"));   // or anyone could replace the PIN without knowing it
         } else if (EEPROM.read(ADDR_SEED_HOST_ACK) != SEED_HOST_ACK_VAL) {
-          Serial.println("ERR:NO_SEED_ACK");
+          Serial.println(F("ERR:NO_SEED_ACK"));
         } else {
           enterMode(MODE_SET_PIN);
         }
         break;
       case 3:
         if (!isPinSet()) {
-          Serial.println("ERR:NO_PIN");
+          Serial.println(F("ERR:NO_PIN"));
         } else {
           enterMode(MODE_READY);
         }
         break;
       default:
-        Serial.println("ERR:BAD_MODE");
+        Serial.println(F("ERR:BAD_MODE"));
         break;
     }
 
-  } else if (cmd == "SIGN") {
+  } else if (cmd.startsWith("SIGNTX ")) {
     if (currentMode == MODE_WIPED) {
-      Serial.println("WIPED");
+      Serial.println(F("WIPED"));
       return;
     }
     if (currentMode != MODE_READY) {
-      Serial.println("ERR:NOT_READY");
+      Serial.println(F("ERR:NOT_READY"));
       return;
     }
     if (!isPinSet()) {
-      Serial.println("ERR:NO_PIN");
+      Serial.println(F("ERR:NO_PIN"));
       return;
     }
-    Serial.println("PENDING");
+    if (!loadTransfer(cmd.c_str() + 7)) {
+      Serial.println(F("ERR:BAD_TX"));
+      return;
+    }
+    Serial.println(F("PENDING"));
     enterMode(MODE_SIGNING);
 
   } else if (cmd == "CANCEL") {
     if (currentMode == MODE_SIGNING) {
-      Serial.println("REJECTED");
+      Serial.println(F("REJECTED"));
       enterMode(MODE_READY);
     } else {
-      Serial.println("READY");
+      Serial.println(F("READY"));
     }
 
   } else if (cmd == "SEED_ACK") {
     if (currentMode != MODE_INIT || deviceId == '?') {
-      Serial.println("ERR:NOT_READY");
+      Serial.println(F("ERR:NOT_READY"));
       return;
     }
     EEPROM.write(ADDR_SEED_HOST_ACK, SEED_HOST_ACK_VAL);
-    Serial.println("SEED_ACKED");
+    Serial.println(F("SEED_ACKED"));
     enterMode(MODE_SET_PIN);
 
   } else if (cmd == "SEED_VERIFY") {
     if (currentMode != MODE_WIPED) {
-      Serial.println("ERR:NOT_WIPED");
+      Serial.println(F("ERR:NOT_WIPED"));
       return;
     }
     if (!isSeedSetPlain()) {
-      Serial.println("ERR:NO_SEED");
+      Serial.println(F("ERR:NO_SEED"));
       return;
     }
     sviActive = true;
     sviCount    = 0;
+    sviMismatch = false;
     recoverSeedOk = false;
-    Serial.println("SVI_READY");
+    Serial.println(F("SVI_READY"));
 
   } else if (cmd.startsWith("SVI ")) {
     if (!sviActive) {
-      Serial.println("ERR:SVI");
+      Serial.println(F("ERR:SVI"));
       return;
     }
+    // Say nothing until all 12 are in, or the words could be guessed one at a time.
     long idx = cmd.substring(4).toInt();
-    if (idx < 0 || idx > 2047) {
-      Serial.println("SEED_BAD");
-      sviActive = false;
-      sviCount  = 0;
-      return;
-    }
-    if ((uint16_t)idx != readSeedIndex(sviCount)) {
-      Serial.println("SEED_BAD");
-      sviActive = false;
-      sviCount  = 0;
-      return;
-    }
+    if (idx != (long)readSeedIndex(sviCount)) sviMismatch = true;
     sviCount++;
-    if (sviCount >= 12) {
-      recoverSeedOk = true;
-      sviActive     = false;
-      sviCount      = 0;
-      Serial.println("SEED_OK");
-    } else {
-      Serial.println("SVI_NEXT");
+    if (sviCount < 12) {
+      Serial.println(F("SVI_NEXT"));
+      return;
     }
+    recoverSeedOk = !sviMismatch;
+    sviActive     = false;
+    sviCount      = 0;
+    Serial.println(recoverSeedOk ? "SEED_OK" : "SEED_BAD");
 
   } else if (cmd == "RECOVER") {
     if (!recoverSeedOk) {
-      Serial.println("ERR:SEED");
+      Serial.println(F("ERR:SEED"));
       return;
     }
     recoverSeedOk = false;
@@ -1161,45 +1123,21 @@ void handleCmd(const String& cmdIn) {
     readDeviceSignature(gChipSig);
     readSaltPlain(salt);
     deriveStorageKeysFromSigSalt(gChipSig, salt);
-    rebuildAuthKey(gChipSig, salt, deviceId);
 
     generateAndStoreSeed();
     printSeedToSerial();
-    Serial.println("RECOVERED");
+    Serial.println(F("RECOVERED"));
     enterMode(MODE_INIT);
     lcdShow("Save your seed!", "Then continue...");
 
-  } else if (cmd == "CHALLENGE") {
-    generateNonce(currentNonce);
-    nonceIssued = true;
-    printNonce(currentNonce);
-
-  } else if (cmd.startsWith("AUTH ")) {
-    if (!nonceIssued) {
-      Serial.println("AUTH_FAIL");
-      recordAuthFail();
-      return;
-    }
-    nonceIssued = false;
-    String response = cmd.substring(5);
-    response.trim();
-    rebuildAuthKey(gChipSig, salt, deviceId);
-    if (verifyAuth(response)) {
-      clearAuthFails();
-      printStats();
-    } else {
-      Serial.println("AUTH_FAIL");
-      recordAuthFail();
-    }
-
   } else if (cmd == "RESET_STATS") {
     resetStats();
-    Serial.println("STATS_RESET");
+    Serial.println(F("STATS_RESET"));
 
   } else if (cmd == "UNLOCK") {
     if (currentMode == MODE_WIPED) {
       if (!recoverSeedOk) {
-        Serial.println("ERR:SEED");
+        Serial.println(F("ERR:SEED"));
         return;
       }
       recoverSeedOk = false;
@@ -1218,38 +1156,39 @@ void handleCmd(const String& cmdIn) {
       readDeviceSignature(gChipSig);
       readSaltPlain(salt);
       deriveStorageKeysFromSigSalt(gChipSig, salt);
-      rebuildAuthKey(gChipSig, salt, deviceId);
 
       generateAndStoreSeed();
       printSeedToSerial();
-      Serial.println("UNLOCKED");
+      Serial.println(F("UNLOCKED"));
       enterMode(MODE_INIT);
       lcdShow("Save your seed!", "Then continue...");
     } else {
       eepromWrite(ADDR_CONSEC_REJECTS, 0);
-      clearAuthFails();
-      Serial.println("UNLOCKED");
-      Serial.println("READY");
+      Serial.println(F("UNLOCKED"));
+      Serial.println(F("READY"));
     }
 
   } else if (cmd == "FACTORY_RESET") {
+    // Otherwise a lost device could be reset and given a new PIN.
+    if ((isPinSet() || currentMode == MODE_WIPED) && !recoverSeedOk) {
+      Serial.println(F("ERR:LOCKED"));
+      return;
+    }
     wipeEEPROM();
     deviceId = '?';
     readDeviceSignature(gChipSig);
     readSaltPlain(salt);
     deriveStorageKeysFromSigSalt(gChipSig, salt);
-    rebuildAuthKey(gChipSig, salt, deviceId);
     recoverSeedOk = false;
     sviActive     = false;
     sviCount      = 0;
-    nonceIssued   = false;
-    Serial.println("FACTORY_OK");
-    Serial.print("DEVICE:");
+    Serial.println(F("FACTORY_OK"));
+    Serial.print(F("DEVICE:"));
     Serial.println(deviceId);
     enterMode(MODE_INIT);
 
   } else {
-    Serial.print("ERR:UNKNOWN:");
+    Serial.print(F("ERR:UNKNOWN:"));
     Serial.println(cmd);
   }
 }
@@ -1280,10 +1219,9 @@ void setup() {
     deviceId = (char)storedId;
   }
 
-  rebuildAuthKey(gChipSig, salt, deviceId);
   printMetaLine(gChipSig, salt);
 
-  Serial.print("DEVICE:");
+  Serial.print(F("DEVICE:"));
   Serial.println(deviceId);
 
   uint8_t devState = eepromRead(ADDR_DEV_STATE);
@@ -1308,7 +1246,7 @@ void setup() {
     lcdShow("Open cryptX app", "to resume PIN...");
   }
 
-  Serial.println("READY");
+  Serial.println(F("READY"));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1337,7 +1275,7 @@ void loop() {
       if (held >= SIGN_HOLD_CANCEL_MS) {
         signBothHoldStart = 0;
         signHoldLastSec   = 255;
-        Serial.println("REJECTED");
+        Serial.println(F("REJECTED"));
         lcd.setRGB(255, 255, 255);
         lcdShow("Cancelled", "TX not signed");
         delay(1200);
@@ -1346,7 +1284,7 @@ void loop() {
         uint8_t remain = (uint8_t)((SIGN_HOLD_CANCEL_MS - held + 999UL) / 1000UL);
         if (remain != signHoldLastSec) {
           signHoldLastSec = remain;
-          Serial.print("SIGN_CANCEL:");
+          Serial.print(F("SIGN_CANCEL:"));
           Serial.println(remain);
           lcd.setRGB(255, 255, 255);
           char line2[17];
@@ -1358,9 +1296,9 @@ void loop() {
       if (signBothHoldStart != 0) {
         signBothHoldStart = 0;
         signHoldLastSec   = 255;
-        Serial.println("SIGN_CANCEL_ABORT");
+        Serial.println(F("SIGN_CANCEL_ABORT"));
         lcd.setRGB(255, 255, 255);
-        lcdShowPinProgress("Sign: Enter PIN", pinPos);
+        lcdShowPinProgress(txHeader, pinPos);
       }
     }
   } else {
@@ -1377,7 +1315,7 @@ void loop() {
 
   if (currentMode == MODE_SIGNING) {
     if (millis() - signStartTime >= SIGN_TIMEOUT_MS) {
-      Serial.println("REJECTED");
+      Serial.println(F("REJECTED"));
       enterMode(MODE_READY);
     }
   }

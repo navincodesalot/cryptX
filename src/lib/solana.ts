@@ -36,16 +36,23 @@ export async function getBalance(pubkey: PublicKey): Promise<number> {
   return lamports / LAMPORTS_PER_SOL;
 }
 
+export function solToLamports(sol: number): number {
+  return Math.round(sol * LAMPORTS_PER_SOL);
+}
+
+/**
+ * Pass the blockhash the device approved to send exactly that transaction. Sending
+ * it twice gives the same signature, so Solana only ever processes it once.
+ */
 export async function sendTransfer(
   from: Keypair,
   to: PublicKey,
-  solAmount: number,
+  lamports: number,
+  approvedBlockhash?: string,
 ): Promise<string> {
   const connection = getConnection();
-  const lamports = Math.floor(solAmount * LAMPORTS_PER_SOL);
-
-  const { blockhash, lastValidBlockHeight } =
-    await connection.getLatestBlockhash();
+  const latest = await connection.getLatestBlockhash();
+  const blockhash = approvedBlockhash ?? latest.blockhash;
 
   const tx = new Transaction({
     recentBlockhash: blockhash,
@@ -62,7 +69,11 @@ export async function sendTransfer(
 
   const sig = await connection.sendRawTransaction(tx.serialize());
   await connection.confirmTransaction(
-    { signature: sig, blockhash, lastValidBlockHeight },
+    {
+      signature: sig,
+      blockhash,
+      lastValidBlockHeight: latest.lastValidBlockHeight,
+    },
     "confirmed",
   );
 

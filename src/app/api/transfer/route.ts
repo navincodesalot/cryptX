@@ -1,15 +1,37 @@
 import { NextResponse } from "next/server";
-import { PublicKey } from "@solana/web3.js";
+import { LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
+import bs58 from "bs58";
 import { z } from "zod";
 
 import { safeIngestLedgerEvent } from "@/lib/logging/ingest";
-import { getWalletA, getWalletB, sendTransfer } from "@/lib/solana";
+import {
+  getWalletA,
+  getWalletB,
+  sendTransfer,
+  solToLamports,
+} from "@/lib/solana";
+import { getLedgerKey, isApprovalValid } from "@/lib/security/ledgerApproval";
 import { getAuditDeviceId, isRequestBlocked } from "@/lib/security/requestGate";
 import { canSendTransfers } from "@/lib/security/transferAccess";
 
-const schema = z.object({
+const HARDWARE_MODE = process.env.NEXT_PUBLIC_HARDWARE_MODE === "true";
+
+/** Without hardware: just the amount. */
+const softwareSchema = z.object({
   from: z.enum(["A", "B"]),
   amount: z.number().positive().max(10),
+});
+
+/** With hardware: what /api/transfer/prepare returned, plus the device's approval. */
+const hardwareSchema = z.object({
+  from: z.enum(["A", "B"]),
+  lamports: z
+    .number()
+    .int()
+    .positive()
+    .max(10 * LAMPORTS_PER_SOL),
+  blockhash: z.string().regex(/^[0-9a-f]{64}$/i),
+  approval: z.string().regex(/^[0-9a-f]{16}$/i),
 });
 
 export async function POST(req: Request) {
@@ -37,7 +59,48 @@ export async function POST(req: Request) {
 
   try {
     const body: unknown = await req.json();
-    const { from, amount } = schema.parse(body);
+    let from: "A" | "B";
+    let lamports: number;
+    let blockhash: string | undefined;
+
+    if (HARDWARE_MODE) {
+      const approved = hardwareSchema.parse(body);
+      const hash = Uint8Array.from(Buffer.from(approved.blockhash, "hex"));
+      const valid = isApprovalValid(
+        getLedgerKey(approved.from),
+        {
+          from: approved.from,
+          lamports: BigInt(approved.lamports),
+          blockhash: hash,
+        },
+        approved.approval,
+      );
+      if (!valid) {
+        await safeIngestLedgerEvent(
+          {
+            ipAddress: ip,
+            deviceId,
+            action: "SEND_TX",
+            status: "FAIL",
+            metadata: { route: "/api/transfer", reason: "bad_approval" },
+          },
+          { ingestion: "server" },
+        );
+        return NextResponse.json(
+          {
+            error: `Ledger ${approved.from}'s approval didn't check out, so nothing was sent.`,
+          },
+          { status: 403 },
+        );
+      }
+      ({ from, lamports } = approved);
+      blockhash = bs58.encode(hash);
+    } else {
+      const parsed = softwareSchema.parse(body);
+      from = parsed.from;
+      lamports = solToLamports(parsed.amount);
+    }
+    const amount = lamports / LAMPORTS_PER_SOL;
 
     const walletA = getWalletA();
     const walletB = getWalletB();
@@ -45,7 +108,12 @@ export async function POST(req: Request) {
     const sender = from === "A" ? walletA : walletB;
     const recipient = from === "A" ? walletB.publicKey : walletA.publicKey;
 
-    const sig = await sendTransfer(sender, new PublicKey(recipient), amount);
+    const sig = await sendTransfer(
+      sender,
+      new PublicKey(recipient),
+      lamports,
+      blockhash,
+    );
 
     await safeIngestLedgerEvent(
       {

@@ -2,6 +2,7 @@ import nextCoreWebVitals from "eslint-config-next/core-web-vitals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
+  { ignores: ["firmware/**"] },
   ...nextCoreWebVitals,
   ...tseslint.configs.recommendedTypeChecked,
   {
