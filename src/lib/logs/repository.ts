@@ -201,32 +201,6 @@ export async function queryLogs(db: Db, q: LogQuery): Promise<LogDocument[]> {
     .toArray();
 }
 
-export async function getLogById(
-  db: Db,
-  id: string,
-): Promise<(LogDocument & { _id: ObjectId }) | null> {
-  await ensureIndexes(db);
-  if (!ObjectId.isValid(id)) return null;
-  const oid = new ObjectId(id);
-
-  for (const coll of [
-    LEDGER_DEVICES_COLLECTION,
-    SESSION_AUDIT_DEVICES_COLLECTION,
-  ]) {
-    const row = await db
-      .collection<LedgerDeviceDocument>(coll)
-      .findOne(
-        { "logs._id": oid },
-        { projection: { deviceId: 1, logs: { $elemMatch: { _id: oid } } } },
-      );
-    const entry = row?.logs?.[0];
-    if (entry && row?.deviceId) {
-      return { ...entry, deviceId: row.deviceId };
-    }
-  }
-  return null;
-}
-
 export function resolveSignatureHash(
   signature: string | undefined,
   signatureHash: string | undefined,

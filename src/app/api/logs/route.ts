@@ -14,7 +14,8 @@ const iso = z
   });
 
 const querySchema = z.object({
-  deviceId: z.string().optional(),
+  // Required, so a caller can only read a ledger it already has the ID for.
+  deviceId: z.string().startsWith("ledger-").max(256),
   action: z.enum(LOG_ACTIONS).optional(),
   status: z.enum(LOG_STATUSES).optional(),
   from: iso,
@@ -41,11 +42,15 @@ export async function GET(req: Request) {
     });
 
     const serialized = logs.map((doc) => {
-      const { _id, ...rest } = doc as typeof doc & { _id: ObjectId };
+      const { _id } = doc as typeof doc & { _id: ObjectId };
+      // Leave out the IP address, and the hash fields it could be worked out from.
       return {
         id: _id.toHexString(),
-        ...rest,
-        timestamp: rest.timestamp.toISOString(),
+        timestamp: doc.timestamp.toISOString(),
+        deviceId: doc.deviceId,
+        action: doc.action,
+        status: doc.status,
+        metadata: doc.metadata,
       };
     });
 
